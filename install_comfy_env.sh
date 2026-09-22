@@ -14,13 +14,13 @@ export UV_LINK_MODE=copy
 # BEGIN COMFYUI INSTALLER DEFAULTS
 BASE_PATH=/mnt/data/AI
 PYTHON_VERSION=3.12.10
-PYTORCH_VERSION=2.9.1
+PYTORCH_VERSION=2.10.0
 PYTORCH_WHEEL_VARIANT=cu130
 NUMPY_VERSION=2.2.6
 TRANSFORMERS_VERSION=5.3.0
-DEFAULT_COMFYUI_VERSION=0.34.0
-DEFAULT_FRONTEND_VERSION=1.45.21
-DEFAULT_ALIAS=comfy
+DEFAULT_COMFYUI_VERSION=0.37.0
+DEFAULT_FRONTEND_VERSION=1.53.6
+DEFAULT_ALIAS=comfy1
 COMFYUI_LAUNCH_ARGS=--disable-pinned-memory
 SYMLINK_MODELS=true
 SYMLINK_INPUT=true
@@ -788,6 +788,9 @@ install_sage_attention() {
 
     if $sage_build_ready; then
         echo "Building the latest SageAttention from ${SAGEATTENTION_REPOSITORY}@${SAGEATTENTION_REF}..."
+        echo "Bypassing cached builds to compile against the active PyTorch and CUDA toolkit."
+        # Git wheel caches are keyed by source commit, not the installed Torch ABI.
+        # Refresh/reinstall alone can reuse an extension built before a Torch upgrade.
         if CUDA_HOME="$cuda_home" CUDA_PATH="$cuda_home" CUDA_VERSION="$torch_cuda" \
             CUDACXX="$cuda_home/bin/nvcc" PATH="$cuda_home/bin:$PATH" \
             CFLAGS="-I$cuda_home/include" CXXFLAGS="-I$cuda_home/include" \
@@ -795,7 +798,8 @@ install_sage_attention() {
             LD_LIBRARY_PATH="$cuda_home/lib64" MAX_JOBS=4 \
             NVCC_APPEND_FLAGS="--threads 4" uv pip install \
             --constraint "$constraints_file" \
-            --refresh-package sageattention \
+            --no-cache \
+            --no-deps \
             --reinstall \
             --no-build-isolation \
             "git+${SAGEATTENTION_REPOSITORY}@${SAGEATTENTION_REF}" && verify_sage_attention; then
@@ -1874,21 +1878,19 @@ clone_if_missing() {
 # Core Extensions
 echo "Cloning core extensions..."
 clone_if_missing "https://github.com/r-vage/ComfyUI_Eclipse.git"
+clone_if_missing "https://github.com/r-vage/ComfyUI_SmartModelLoader.git"
+clone_if_missing "https://github.com/r-vage/ComfyUI_SmartLLM.git"
 clone_if_missing "https://github.com/Comfy-Org/ComfyUI-Manager.git"
 
 # UI & Workflow Tools
 echo ""
 echo "Cloning UI & workflow tools..."
 clone_if_missing "https://github.com/BobRandomNumber/ComfyUI-Crystools-MonitorOnly.git"
-clone_if_missing "https://github.com/pythongosssss/ComfyUI-Custom-Scripts"
-clone_if_missing "https://github.com/rgthree/rgthree-comfy"
 clone_if_missing "https://github.com/yolain/ComfyUI-Easy-Use.git"
 clone_if_missing "https://github.com/cubiq/ComfyUI_essentials.git"
 clone_if_missing "https://github.com/MinorBoy/ComfyUI_essentials_mb.git"
 clone_if_missing "https://github.com/chrisgoringe/cg-image-filter.git"
-clone_if_missing "https://github.com/ashtar1984/comfyui-find-perfect-resolution"
 clone_if_missing "https://github.com/WhatDreamsCost/WhatDreamsCost-ComfyUI"
-clone_if_missing "https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes"
 clone_if_missing "https://github.com/Comfy-Org/Nvidia_RTX_Nodes_ComfyUI"
 
 # Model Support & Optimization
@@ -1921,8 +1923,6 @@ clone_if_missing "https://github.com/chflame163/ComfyUI_LayerStyle.git"
 clone_if_missing "https://github.com/chflame163/ComfyUI_LayerStyle_Advance.git"
 clone_if_missing "https://github.com/Jonseed/ComfyUI-Detail-Daemon.git"
 clone_if_missing "https://github.com/kijai/ComfyUI-KJNodes.git"
-clone_if_missing "https://github.com/ssitu/ComfyUI_UltimateSDUpscale.git"
-clone_if_missing "https://github.com/SeanBRVFX/ComfyUI-CorridorKey"
 clone_if_missing "https://github.com/filliptm/ComfyUI_Fill-Nodes.git"
 clone_if_missing "https://github.com/shiimizu/ComfyUI-TiledDiffusion"
 
@@ -1953,7 +1953,6 @@ clone_if_missing "https://github.com/GACLove/ComfyUI-VFI"
 clone_if_missing "https://github.com/kijai/ComfyUI-WanVideoWrapper"
 clone_if_missing "https://github.com/kijai/ComfyUI-WanAnimatePreprocess"
 clone_if_missing "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git"
-clone_if_missing "https://github.com/stduhpf/ComfyUI-WanMoeKSampler.git"
 clone_if_missing "https://github.com/r-vage/ComfyUI-LTXVideo.git"
 
 

@@ -9,8 +9,8 @@ Automated installation scripts for ComfyUI on **Linux** and **Windows** systems 
 - **Version Control**: Pin specific versions of ComfyUI, PyTorch, NumPy, Transformers, and other critical packages
 - **Optional Frontend Pinning**: Pin a frontend per launcher or preserve a custom/existing frontend package
 - **GPU Acceleration**: Supports CUDA 13.0, CUDA 12.8, CUDA 12.6, Linux ROCm 7.1, native Windows ROCm 7.2.1, and CPU-only installations
-- **Performance Optimization**: Verifies exact Flash Attention wheels; Linux builds the latest SageAttention source with a matching CUDA toolchain
-- **Custom Node Collection**: Automatically clones and configures 51 popular custom nodes
+- **Performance Optimization**: Verifies exact Flash Attention wheels; attempts the latest SageAttention source with a matching CUDA toolchain and preserves verified installations when a rebuild fails
+- **Custom Node Collection**: Automatically clones and configures 45 popular custom nodes
 - **Lowercase Cloning**: Clones custom nodes with lowercase directory names to match ComfyUI-Manager convention
 - **Selective Installation**: Choose which components to install via interactive menu
 - **Smart Dependency Management**: Prevents version conflicts by enforcing package versions
@@ -37,7 +37,7 @@ Automated installation scripts for ComfyUI on **Linux** and **Windows** systems 
 - **GPU** (optional): NVIDIA GPU with CUDA support, or an AMD GPU/APU in AMD's Windows ROCm support matrix
 - **AMD ROCm**: Windows 11, Python 3.12, and AMD Software: PyTorch on Windows Edition driver 26.2.2 are required for ROCm 7.2.1
 - **Git**: Git for Windows installed and in PATH ([download](https://git-scm.com/download/win))
-- **Visual Studio Build Tools** (optional): Used only for the toolchain-gated SageAttention 2.2.0 build; SageAttention 1.0.6 is the fallback
+- **Visual Studio Build Tools, ninja, and a matching CUDA toolkit** (optional): Required for attempting a SageAttention source build; SageAttention 1.0.6 is the fallback when it can be import-verified
 
 ## 🚀 Quick Start
 
@@ -92,13 +92,13 @@ PYENV_ROOT="${PYENV_ROOT:-$HOME/.pyenv}"  # pyenv installation directory
 ### PyTorch Configuration
 
 ```bash
-PYTORCH_VERSION="2.9.1"           # Base PyTorch version
-PYTORCH_WHEEL_VARIANT="cu128"     # CUDA, ROCm, or CPU wheel variant
+PYTORCH_VERSION="2.10.0"          # Base PyTorch version
+PYTORCH_WHEEL_VARIANT="cu130"     # CUDA, ROCm, or CPU wheel variant
 ```
 
 The installers derive the wheel index URL and the matching TorchVision and TorchAudio versions automatically. Users do not need to look up or configure companion-package versions. Unsupported PyTorch releases stop with a clear message rather than installing a potentially ABI-incompatible stack.
 
-> **Windows equivalent:** `$PYTORCH_VERSION = "2.9.1"` with `$PYTORCH_WHEEL_VARIANT = "cu128"` for NVIDIA or `"rocm7.2.1"` for a supported AMD GPU/APU.
+> **Windows equivalent:** `$PYTORCH_VERSION = "2.10.0"` with `$PYTORCH_WHEEL_VARIANT = "cu130"` for NVIDIA. Native Windows AMD ROCm remains a separate configuration: PyTorch `2.9.1` with `rocm7.2.1`.
 
 Current post-2.9 compatibility and wheel availability:
 
@@ -117,8 +117,8 @@ TorchAudio `2.11.0` is its final release and is explicitly forward-compatible wi
 
 Linux ROCm uses the PyTorch wheel index. Native Windows ROCm uses AMD's official SDK and framework wheels from `repo.radeon.com`, which the PowerShell installer resolves separately from the NVIDIA/CPU indexes.
 
-- **CUDA 13.0**: `cu130` (latest)
-- **CUDA 12.8**: `cu128` (default)
+- **CUDA 13.0**: `cu130` (default)
+- **CUDA 12.8**: `cu128`
 - **CUDA 12.6**: `cu126`
 - **ROCm 7.1**: `rocm7.1` (AMD GPUs on Linux)
 - **ROCm 7.2.1**: `rocm7.2.1` (supported AMD GPUs/APUs on Windows 11)
@@ -175,12 +175,12 @@ Configuration mode:
   [S]kip questions
 
 Mode [E]:
-  ComfyUI version [0.28.0]:
-  Frontend version [1.45.21]:
+  ComfyUI version [0.37.0]:
+  Frontend version [1.53.6]:
   Launch alias [comfy]:
 ```
 
-The folder name is derived automatically: `0.28.0` becomes `ComfyUI_0.28.0`. An empty alias prompt checks existing profiles and launcher files, then suggests the first free name in `comfy`, `comfy1`, `comfy2`, and so on. Entering an existing launcher name explicitly updates that alias or profile function to point to the selected ComfyUI installation.
+The folder name is derived automatically: `0.37.0` becomes `ComfyUI_0.37.0`. An empty alias prompt checks existing profiles and launcher files, then suggests the first free name in `comfy`, `comfy1`, `comfy2`, and so on. Skip mode uses the embedded launcher default, currently `comfy1` in both scripts. Entering an existing launcher name explicitly updates that alias or profile function to point to the selected ComfyUI installation.
 
 Advanced hardware selection accepts NVIDIA, AMD/ROCm, CPU, or `-` on both platforms. NVIDIA accepts CUDA aliases such as `13`, `13.0`, and `cu130`. Linux AMD accepts configured ROCm aliases such as `7.1` and `rocm7.1`; Windows AMD accepts `7.2`, `7.2.1`, and `rocm7.2.1`. PyTorch shorthand such as `2.9` is normalized to the newest configured patch (`2.9.1`). The platform, Python, PyTorch, and backend combination is validated before any selected work starts.
 
@@ -255,7 +255,9 @@ COMFYUI_LAUNCH_ARGS="--multi-user --disable-pinned-memory"
 
 Step 8 treats compiled attention extensions as ABI-specific. Linux installs Flash Attention only when the exact official upstream wheel URL exists for the configured Python, Torch, and CUDA-12 stack, forces replacement of an older same-version wheel, and verifies both Flash Attention and Kornia imports. Windows removes Flash Attention because upstream does not publish a matching official Windows wheel. When Flash Attention is unavailable or broken, it is removed so ComfyUI can use PyTorch attention instead of failing during Kornia import.
 
-On Linux, the latest SageAttention source is refreshed from the [official upstream `main` branch](https://github.com/thu-ml/SageAttention) and built only after the installer verifies a matching Torch/CUDA toolkit, `nvcc`, compiler, Ninja, supported GPU architecture, temporary disk space, and memory. This applies to every supported NVIDIA CUDA variant, including `cu128` and `cu130`; SageAttention is not restricted to CUDA 13. When the selected PyTorch CUDA version changes, Step 8 automatically installs NVIDIA's matching versioned `cuda-compiler-X-Y` and `cuda-libraries-dev-X-Y` packages and prefers their side-by-side path, such as `/usr/local/cuda-13.0`, without uninstalling older toolkits or changing the system-wide `/usr/local/cuda` alternative. System package installation runs through `sudo`, so the user can enter a password directly in the console when required. This requires the NVIDIA CUDA package repository to already be configured and can be disabled in Advanced mode. The installer also isolates the source build from stale CUDA environment variables. PyTorch wheels continue to supply their own CUDA runtime and cuDNN libraries. A failed refresh retains an already-working SageAttention installation; if no usable installation remains after a failed toolkit check, compilation, or v2 smoke test, the installer uses the no-compile SageAttention 1.0.6 fallback. That fallback does not satisfy integrations such as the MiniMax H3 patch that explicitly require SageAttention 2. The Windows installer retains its separately documented pinned build and fallback behavior.
+On Linux, the latest SageAttention source is refreshed from the [official upstream `main` branch](https://github.com/thu-ml/SageAttention) and built only after the installer verifies a matching Torch/CUDA toolkit, `nvcc`, compiler, Ninja, supported GPU architecture, temporary disk space, and memory. This applies to every supported NVIDIA CUDA variant, including `cu128` and `cu130`; SageAttention is not restricted to CUDA 13. When the selected PyTorch CUDA version changes, Step 8 automatically installs NVIDIA's matching versioned `cuda-compiler-X-Y` and `cuda-libraries-dev-X-Y` packages and prefers their side-by-side path, such as `/usr/local/cuda-13.0`, without uninstalling older toolkits or changing the system-wide `/usr/local/cuda` alternative. System package installation runs through `sudo`, so the user can enter a password directly in the console when required. This requires the NVIDIA CUDA package repository to already be configured and can be disabled in Advanced mode. The installer also isolates the source build from stale CUDA environment variables. PyTorch wheels continue to supply their own CUDA runtime and cuDNN libraries. A failed refresh retains an already-working SageAttention installation; if no usable installation remains after a failed toolkit check, compilation, or v2 smoke test, the installer uses the no-compile SageAttention 1.0.6 fallback. That fallback does not satisfy integrations such as the MiniMax H3 patch that explicitly require SageAttention 2. Windows follows the same source-refresh, verification, retention, and fallback policy, with platform-specific toolchain detection and best-effort native compilation (see the Windows troubleshooting section below).
+
+Both installers bypass uv's cache for SageAttention source builds and disable dependency changes during the build. Git wheel caches identify the source commit, which can stay the same after a PyTorch upgrade; refreshing the source and reinstalling alone can reuse an incompatible native extension. After changing PyTorch, rerun steps `8,12` to rebuild and verify the attention libraries. A real source compilation can take several minutes.
 
 ComfyUI-Manager-disabled nodes are preserved. Step 6 recognizes repositories moved into `custom_nodes/.disabled/<node>` and does not clone a second active copy. Step 7 never installs requirements from that quarantine folder or from legacy top-level `<node>.disabled` directories.
 
@@ -270,7 +272,7 @@ The script is divided into 12 steps that you can run selectively:
 3. **Nunchaku** - stable acceleration library only (optional, supported NVIDIA combinations only)
 4. **Face Recognition** - facexlib, insightface, onnxruntime-gpu, facenet_pytorch
 5. **ComfyUI Core** - ComfyUI base installation and requirements
-6. **Custom Nodes** - 51 popular custom nodes (see list below)
+6. **Custom Nodes** - 45 popular custom nodes (see list below)
 7. **Custom Node Dependencies** - Install requirements for active custom nodes; Manager-disabled and legacy `.disabled` nodes are skipped
 8. **Performance Libraries** - llama-cpp-python, verified official Flash Attention wheels, and a verified latest-source SageAttention build with a no-compile fallback
 9. **Upgrade/Pin Packages** - Upgrade selected direct packages without broadly upgrading already-compatible transitive runtime dependencies
@@ -278,25 +280,23 @@ The script is divided into 12 steps that you can run selectively:
 11. **Shell Aliases** - Add user-chosen launch alias and `envact` alias to shell config
 12. **Compatibility Audit/Repair** - Run `uv pip check`, apply conservative directional repairs, verify core imports, and report mutually incompatible custom-node requirements without forcing one legacy stack over the managed runtime
 
-### Custom Nodes Included (51 nodes)
+### Custom Nodes Included (45 nodes)
 
 #### Core Extensions
 - [ComfyUI_Eclipse](https://github.com/r-vage/ComfyUI_Eclipse) - Extended toolkit with Smart LM subsystem
+- [ComfyUI_SmartModelLoader](https://github.com/r-vage/ComfyUI_SmartModelLoader) - Model loading, conditioning, and sampling workflows
+- [ComfyUI_SmartLLM](https://github.com/r-vage/ComfyUI_SmartLLM) - Language and vision models, tagging, and detection
 - [ComfyUI-Manager](https://github.com/Comfy-Org/ComfyUI-Manager) - Node manager
 
 > `ComfyUI-GGUF` and `ComfyUI-Florence2` are supplied through Eclipse's external-node integration and are not cloned separately.
 
 #### UI & Workflow Tools
 - [ComfyUI-Crystools-MonitorOnly](https://github.com/BobRandomNumber/ComfyUI-Crystools-MonitorOnly) - System resource monitoring
-- [ComfyUI-Custom-Scripts](https://github.com/pythongosssss/ComfyUI-Custom-Scripts) - UI enhancements
-- [rgthree-comfy](https://github.com/rgthree/rgthree-comfy) - Workflow utilities
 - [ComfyUI-Easy-Use](https://github.com/yolain/ComfyUI-Easy-Use) - Simplified nodes
 - [ComfyUI_essentials](https://github.com/cubiq/ComfyUI_essentials) - Essential utilities
 - [ComfyUI_essentials_mb](https://github.com/MinorBoy/ComfyUI_essentials_mb) - Additional essentials
 - [cg-image-filter](https://github.com/chrisgoringe/cg-image-filter) - Image filter/selector
-- [comfyui-find-perfect-resolution](https://github.com/ashtar1984/comfyui-find-perfect-resolution) - Resolution calculator
 - [WhatDreamsCost-ComfyUI](https://github.com/WhatDreamsCost/WhatDreamsCost-ComfyUI) - Free workflow and media-generation utilities
-- [ComfyUI-DaSiWa-Nodes](https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes) - DaSiWa utility nodes
 - [Nvidia_RTX_Nodes_ComfyUI](https://github.com/Comfy-Org/Nvidia_RTX_Nodes_ComfyUI) - NVIDIA RTX optimization nodes
 
 #### Model Support & Optimization
@@ -322,8 +322,6 @@ The script is divided into 12 steps that you can run selectively:
 - [ComfyUI_LayerStyle_Advance](https://github.com/chflame163/ComfyUI_LayerStyle_Advance) - Advanced layer effects
 - [ComfyUI-Detail-Daemon](https://github.com/Jonseed/ComfyUI-Detail-Daemon) - Detail enhancement
 - [ComfyUI-KJNodes](https://github.com/kijai/ComfyUI-KJNodes) - Various utilities
-- [ComfyUI_UltimateSDUpscale](https://github.com/ssitu/ComfyUI_UltimateSDUpscale) - Tiled upscaling
-- [ComfyUI-CorridorKey](https://github.com/SeanBRVFX/ComfyUI-CorridorKey) - Native CorridorKey foreground and alpha-matting inference
 - [ComfyUI_Fill-Nodes](https://github.com/filliptm/ComfyUI_Fill-Nodes) - Image, video, audio, file, and workflow utilities
 - [ComfyUI-TiledDiffusion](https://github.com/shiimizu/ComfyUI-TiledDiffusion) - Tiled diffusion and VAE processing for large images
 
@@ -348,7 +346,6 @@ The script is divided into 12 steps that you can run selectively:
 - [ComfyUI-WanVideoWrapper](https://github.com/kijai/ComfyUI-WanVideoWrapper) - Wan video generation
 - [ComfyUI-WanAnimatePreprocess](https://github.com/kijai/ComfyUI-WanAnimatePreprocess) - Wan animate preprocessing
 - [ComfyUI-SeedVR2_VideoUpscaler](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler) - Video upscaling
-- [ComfyUI-WanMoeKSampler](https://github.com/stduhpf/ComfyUI-WanMoeKSampler) - Wan MoE sampling
 - [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) - LTX video generation
 
 ## 🎯 Usage
@@ -530,7 +527,9 @@ Close and reopen PowerShell. If still not found, ensure these are in your PATH:
 
 ### Windows: Flash Attention Not Available
 
-The Windows installer does not use community Flash Attention wheels or attempt an automatic source build. It removes an incompatible installation and uses PyTorch attention. SageAttention 2.2.0 remains available when a matching CUDA and Visual C++ build toolchain passes preflight; otherwise the installer uses SageAttention 1.0.6.
+The Windows installer does not use community Flash Attention wheels or attempt a Flash Attention source build. It removes an incompatible installation and uses PyTorch attention. For SageAttention it attempts the latest official source when the CUDA, Visual C++, ninja, disk, and memory checks pass. It prefers the matching `CUDA_PATH_V<major>_<minor>` or standard versioned CUDA installation, restores the build environment afterward, and retains an existing installation only if it still passes verification. Install Windows CUDA development tools manually; automatic toolkit installation remains Linux-only.
+
+Native Windows SageAttention compilation is best effort: the [upstream build configuration](https://github.com/thu-ml/SageAttention/blob/main/setup.py) includes Unix compiler flags, so passing preflight does not guarantee a successful MSVC build. If no verified installation remains, the script tries the no-compile 1.0.6 fallback without changing dependencies. That fallback still needs a working Triton runtime and does not provide SageAttention 2 integrations. A fallback that fails its import check is removed.
 
 ### Out of Disk Space
 

@@ -2,7 +2,7 @@
 # Installs packages in specific order to avoid dependency conflicts
 #
 # Usage: Run in PowerShell 5.1+ or PowerShell 7+
-#   .\install_comfy_env.ps1
+#   .\install_comfy_env_win.ps1
 #
 # Requirements:
 #   - Windows 10/11 (AMD ROCm acceleration requires Windows 11)
@@ -23,20 +23,20 @@ $ErrorActionPreference = "Stop"
 # BEGIN COMFYUI INSTALLER DEFAULTS
 $BASE_PATH = "D:\AI"
 $PYTHON_VERSION = "3.12.10"
-$PYTORCH_VERSION = "2.9.1"
-$PYTORCH_WHEEL_VARIANT = "cu128"
+$PYTORCH_VERSION = "2.10.0"
+$PYTORCH_WHEEL_VARIANT = "cu130"
 $NUMPY_VERSION = "2.2.6"
-$TRANSFORMERS_VERSION = "4.57.3"
-$DEFAULT_COMFYUI_VERSION = "0.28.0"
-$DEFAULT_FRONTEND_VERSION = "1.45.21"
-$DEFAULT_ALIAS = "comfy"
+$TRANSFORMERS_VERSION = "5.3.0"
+$DEFAULT_COMFYUI_VERSION = "0.37.0"
+$DEFAULT_FRONTEND_VERSION = "1.53.6"
+$DEFAULT_ALIAS = "comfy1"
 $COMFYUI_LAUNCH_ARGS = "--disable-pinned-memory"
 $SYMLINK_MODELS = $true
 $SYMLINK_INPUT = $true
 $SYMLINK_OUTPUT = $true
 $SYMLINK_USER = $true
 $SYMLINK_CUSTOM_NODES = $true
-$INSTALL_NUNCHAKU = $false
+$INSTALL_NUNCHAKU = $true
 $INSTALL_COMFYUI_FRONTEND = $true
 $PIN_FRONTEND_VERSION_IN_ALIAS = $false
 # END COMFYUI INSTALLER DEFAULTS
@@ -44,7 +44,8 @@ $PIN_FRONTEND_VERSION_IN_ALIAS = $false
 $NUNCHAKU_VERSION = "1.2.1"
 $NUNCHAKU_SUPPORTED_PYTHON_TAGS = @("cp310", "cp311", "cp312", "cp313")
 $FLASH_ATTN_VERSION = "2.8.3"
-$SAGEATTENTION_VERSION = "2.2.0"
+$SAGEATTENTION_REPOSITORY = "https://github.com/thu-ml/SageAttention.git"
+$SAGEATTENTION_REF = "main"
 $SAGEATTENTION_FALLBACK_VERSION = "1.0.6"
 $AMD_ROCM_VERSION = "7.2.1"
 $AMD_ROCM_REQUIRED_DRIVER = "26.2.2"
@@ -310,7 +311,8 @@ function Invoke-SafeCommand {
 
 function Test-DistributionInstalled {
     param([string]$Distribution)
-    python -c "import importlib.metadata,sys; importlib.metadata.version(sys.argv[1])" $Distribution 2>$null
+    $ErrorActionPreference = "Continue"
+    python -c "import importlib.metadata,sys; importlib.metadata.version(sys.argv[1])" $Distribution 2>$null | Out-Null
     return $LASTEXITCODE -eq 0
 }
 
@@ -323,7 +325,9 @@ function Remove-FlashAttention {
 
 function Test-PythonImport {
     param([string]$ImportStatement)
-    python -c $ImportStatement 2>$null
+    # Native stderr must not terminate an optional probe in Windows PowerShell 5.1.
+    $ErrorActionPreference = "Continue"
+    python -c $ImportStatement 2>$null | Out-Null
     return $LASTEXITCODE -eq 0
 }
 
@@ -344,54 +348,129 @@ torch.cuda.synchronize()
 function Test-SageAttention {
     $probe = @'
 import importlib.metadata
-import sageattention
-version = importlib.metadata.version("sageattention")
-if version.startswith("2."):
-    import torch
-    from sageattention import sageattn
-    if not torch.cuda.is_available():
-        raise RuntimeError("CUDA is unavailable for the SageAttention 2 smoke test")
-    query = torch.randn((1, 4, 128, 64), device="cuda", dtype=torch.float16)
-    sageattn(query, query, query, tensor_layout="HND")
-    torch.cuda.synchronize()
+from packaging.version import Version
+
+version = importlib.metadata.version('sageattention')
+if Version(version).major < 2:
+    raise RuntimeError(f'SageAttention {version} is obsolete; version 2 or newer is required')
+
+import torch
+from sageattention import sageattn
+from sageattention.core import get_cuda_arch_versions
+
+if not torch.cuda.is_available():
+    raise RuntimeError('CUDA is unavailable for the SageAttention smoke test')
+expected_arch = 'sm' + ''.join(map(str, torch.cuda.get_device_capability()))
+available_arches = get_cuda_arch_versions()
+if expected_arch not in available_arches:
+    raise RuntimeError(f'SageAttention does not expose the active GPU architecture {expected_arch}: {available_arches}')
+
+query = torch.randn((1, 4, 128, 64), device='cuda', dtype=torch.float16)
+sageattn(query, query, query, tensor_layout='HND')
+torch.cuda.synchronize()
 '@
-    python -c $probe 2>$null
-    return $LASTEXITCODE -eq 0
+    return Test-PythonImport $probe
+}
+
+function Test-ModernSageAttention {
+    return Test-PythonImport "import importlib.metadata; from packaging.version import Version; assert Version(importlib.metadata.version('sageattention')).major >= 2"
+}
+
+function Test-SageAttentionFallback {
+    $probe = @'
+import importlib.metadata
+import sageattention
+from packaging.version import Version
+version = importlib.metadata.version('sageattention')
+if Version(version).major >= 2:
+    raise RuntimeError(f'SageAttention {version} is not the legacy fallback')
+'@
+    return Test-PythonImport $probe
+}
+
+function Install-SageAttentionFallback {
+    Write-Step "Installing SageAttention $SAGEATTENTION_FALLBACK_VERSION as the no-compile fallback..."
+    uv pip install --reinstall --no-deps "sageattention==$SAGEATTENTION_FALLBACK_VERSION"
+    if ($LASTEXITCODE -eq 0 -and (Test-SageAttentionFallback)) {
+        Write-Warn "SageAttention $SAGEATTENTION_FALLBACK_VERSION fallback installed; integrations that require SageAttention 2 remain unavailable."
+    }
+    else {
+        Write-Warn "SageAttention fallback installation failed; SageAttention is unavailable."
+        uv pip uninstall sageattention | Out-Null
+    }
 }
 
 function Install-SageAttention {
     param([string]$ConstraintFile)
 
-    $cudaHome = (python -c "from torch.utils.cpp_extension import CUDA_HOME; print(CUDA_HOME or )" 2>$null | Select-Object -First 1)
-    $torchCuda = (python -c "import torch; print(torch.version.cuda or )" 2>$null | Select-Object -First 1)
-    $gpuArch = (python -c "import torch; print(..join(map(str, torch.cuda.get_device_capability()))) if torch.cuda.is_available() else print()" 2>$null | Select-Object -First 1)
+    # Capture optional metadata without turning native stderr into a terminating
+    # PowerShell 5.1 error. Empty results fail preflight and preserve usable installs.
+    $previousErrorAction = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        $cudaHome = (python -c "from torch.utils.cpp_extension import CUDA_HOME; print(CUDA_HOME or '')" 2>$null | Select-Object -First 1)
+        $torchCuda = (python -c "import torch; print(torch.version.cuda or '')" 2>$null | Select-Object -First 1)
+        $gpuArch = (python -c "import torch; print('.'.join(map(str, torch.cuda.get_device_capability()))) if torch.cuda.is_available() else print('')" 2>$null | Select-Object -First 1)
+    }
+    finally { $ErrorActionPreference = $previousErrorAction }
+
+    # Prefer a matching side-by-side toolkit without changing the system CUDA path.
+    if ($torchCuda) {
+        $versionedCudaPath = [Environment]::GetEnvironmentVariable("CUDA_PATH_V$($torchCuda.Replace('.', '_'))", "Process")
+        $cudaCandidates = @($versionedCudaPath)
+        if ($env:ProgramFiles) {
+            $cudaCandidates += Join-Path $env:ProgramFiles "NVIDIA GPU Computing Toolkit\CUDA\v$torchCuda"
+        }
+        foreach ($candidate in $cudaCandidates) {
+            if ($candidate -and (Test-Path (Join-Path $candidate "bin\nvcc.exe"))) {
+                $cudaHome = $candidate
+                break
+            }
+        }
+    }
+
+    $existingSageUsable = $false
+    $existingFallbackUsable = $false
+    if (Test-DistributionInstalled "sageattention") {
+        if ((Test-ModernSageAttention) -and (Test-SageAttention)) {
+            $existingSageUsable = $true
+        }
+        elseif (-not (Test-ModernSageAttention) -and (Test-SageAttentionFallback)) {
+            $existingFallbackUsable = $true
+        }
+        else {
+            Write-Warn "Removing incompatible SageAttention installation."
+            uv pip uninstall sageattention | Out-Null
+        }
+    }
+
     $nvccPath = if ($cudaHome) { Join-Path $cudaHome "bin\nvcc.exe" } else { $null }
     $buildReady = $true
 
     if (-not $nvccPath -or -not (Test-Path $nvccPath)) {
-        Write-Warn "SageAttention $SAGEATTENTION_VERSION build skipped: nvcc was not found in CUDA_HOME."
+        Write-Warn "Latest SageAttention build skipped: install the CUDA $torchCuda toolkit with nvcc and development libraries."
         $buildReady = $false
     }
     else {
         $nvccText = (& $nvccPath --version 2>$null) -join "`n"
         $nvccCuda = if ($nvccText -match "release\s+(\d+\.\d+)") { $Matches[1] } else { "" }
         if ($nvccCuda -ne $torchCuda) {
-            Write-Warn "SageAttention $SAGEATTENTION_VERSION build skipped: CUDA toolkit $nvccCuda does not match Torch CUDA $torchCuda."
+            Write-Warn "Latest SageAttention build skipped: CUDA toolkit $nvccCuda does not match Torch CUDA $torchCuda."
             $buildReady = $false
         }
     }
     if (@("8.0", "8.6", "8.9", "9.0", "10.0", "12.0", "12.1") -notcontains $gpuArch) {
-        Write-Warn "SageAttention $SAGEATTENTION_VERSION build skipped: unsupported or unavailable GPU architecture $gpuArch."
+        Write-Warn "Latest SageAttention build skipped: unsupported or unavailable GPU architecture $gpuArch."
         $buildReady = $false
     }
     if (-not (Test-CommandExists "cl") -or -not (Test-CommandExists "ninja")) {
-        Write-Warn "SageAttention $SAGEATTENTION_VERSION build skipped: Visual C++ and ninja are required."
+        Write-Warn "Latest SageAttention build skipped: Visual C++ and ninja are required."
         $buildReady = $false
     }
     try {
         $tempDrive = New-Object System.IO.DriveInfo((Get-Item $env:TEMP).PSDrive.Name)
         if ($tempDrive.AvailableFreeSpace -lt 10GB) {
-            Write-Warn "SageAttention $SAGEATTENTION_VERSION build skipped: at least 10 GiB of temporary disk space is required."
+            Write-Warn "Latest SageAttention build skipped: at least 10 GiB of temporary disk space is required."
             $buildReady = $false
         }
     }
@@ -402,7 +481,7 @@ function Install-SageAttention {
     try {
         $availableMemory = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).FreePhysicalMemory * 1KB
         if ($availableMemory -lt 16GB) {
-            Write-Warn "SageAttention $SAGEATTENTION_VERSION build skipped: at least 16 GiB of available memory is required."
+            Write-Warn "Latest SageAttention build skipped: at least 16 GiB of available memory is required."
             $buildReady = $false
         }
     }
@@ -412,34 +491,68 @@ function Install-SageAttention {
     }
 
     if ($buildReady) {
-        Write-Step "Building SageAttention $SAGEATTENTION_VERSION from the official PyPI source distribution..."
-        uv pip uninstall sageattention 2>$null | Out-Null
-        $oldMaxJobs = $env:MAX_JOBS
-        $oldNvccFlags = $env:NVCC_APPEND_FLAGS
+        Write-Step "Building the latest SageAttention from ${SAGEATTENTION_REPOSITORY}@${SAGEATTENTION_REF}..."
+        Write-Host "   Bypassing cached builds to compile against the active PyTorch and CUDA toolkit."
+        $buildEnvironment = @{
+            CUDA_HOME = $cudaHome
+            CUDA_PATH = $cudaHome
+            CUDA_VERSION = $torchCuda
+            CUDACXX = $nvccPath
+            PATH = "$(Join-Path $cudaHome 'bin');$env:PATH"
+            MAX_JOBS = "4"
+            NVCC_APPEND_FLAGS = "--threads 4"
+            CFLAGS = $null
+            CXXFLAGS = $null
+            CXX_APPEND_FLAGS = $null
+            LDFLAGS = $null
+            LIBRARY_PATH = $null
+            LD_LIBRARY_PATH = $null
+        }
+        $oldEnvironment = @{}
+        foreach ($name in $buildEnvironment.Keys) {
+            $oldEnvironment[$name] = [Environment]::GetEnvironmentVariable($name, "Process")
+        }
         try {
-            $env:MAX_JOBS = "4"
-            $env:NVCC_APPEND_FLAGS = "--threads 4"
-            uv pip install --constraint $ConstraintFile --reinstall "sageattention==$SAGEATTENTION_VERSION" --no-binary sageattention --no-build-isolation
+            foreach ($name in $buildEnvironment.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $buildEnvironment[$name], "Process")
+            }
+            # Git wheel caches omit the active Torch ABI; refresh/reinstall alone
+            # can reuse an extension compiled before a PyTorch upgrade.
+            uv pip install --constraint $ConstraintFile --no-cache --no-deps --reinstall --no-build-isolation "git+${SAGEATTENTION_REPOSITORY}@${SAGEATTENTION_REF}"
             if ($LASTEXITCODE -eq 0 -and (Test-SageAttention)) {
-                Write-Success "SageAttention $SAGEATTENTION_VERSION built and passed its CUDA smoke test"
+                Write-Success "Latest SageAttention source build passed its CUDA and architecture smoke tests"
                 return
             }
         }
+        catch { Write-Warn "SageAttention source build failed: $($_.Exception.Message)" }
         finally {
-            $env:MAX_JOBS = $oldMaxJobs
-            $env:NVCC_APPEND_FLAGS = $oldNvccFlags
+            foreach ($name in $oldEnvironment.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $oldEnvironment[$name], "Process")
+            }
         }
-        Write-Warn "SageAttention $SAGEATTENTION_VERSION build or smoke test failed; using the Triton fallback."
-        uv pip uninstall sageattention 2>$null | Out-Null
+        Write-Warn "Latest SageAttention build or smoke test failed."
+        # Recheck after a failed install: the new package may have replaced the old one.
+        if ($existingSageUsable -and (Test-ModernSageAttention) -and (Test-SageAttention)) {
+            Write-Success "The previously working SageAttention 2 installation was retained"
+            return
+        }
+        if ($existingFallbackUsable -and -not (Test-ModernSageAttention) -and (Test-SageAttentionFallback)) {
+            Write-Warn "The existing SageAttention $SAGEATTENTION_FALLBACK_VERSION fallback was retained."
+            return
+        }
+        $existingSageUsable = $false
+        $existingFallbackUsable = $false
     }
 
-    uv pip install --constraint $ConstraintFile --reinstall "sageattention==$SAGEATTENTION_FALLBACK_VERSION"
-    if ($LASTEXITCODE -eq 0 -and (Test-SageAttention)) {
-        Write-Success "SageAttention $SAGEATTENTION_FALLBACK_VERSION installed and import-verified"
+    if ($existingSageUsable) {
+        Write-Success "SageAttention rebuild was skipped; the existing installation passed the CUDA and architecture smoke tests"
+        return
     }
-    else {
-        Write-Warn "SageAttention could not be installed or verified (optional)"
+    if ($existingFallbackUsable) {
+        Write-Warn "SageAttention 2 is unavailable; retaining the existing $SAGEATTENTION_FALLBACK_VERSION fallback."
+        return
     }
+    Install-SageAttentionFallback
 }
 
 function Install-UvRequirements {
@@ -466,6 +579,9 @@ function Install-UvRequirements {
             uv pip install -r $filteredRequirements
         } else {
             uv pip install --constraint $ConstraintFile -r $filteredRequirements
+        }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to install requirements from $RequirementsFile"
         }
     }
     finally {
@@ -667,12 +783,11 @@ function Write-ComfyDirectoryState {
 
 function Copy-IfMissing {
     param([string]$RepoUrl)
-    $repoName = [System.IO.Path]::GetFileNameWithoutExtension($RepoUrl)
-    if ($RepoUrl.EndsWith(".git")) {
-        $repoName = [System.IO.Path]::GetFileNameWithoutExtension($RepoUrl.Substring(0, $RepoUrl.Length - 4))
-    }
+    $repoNameOriginal = ([System.IO.Path]::GetFileName($RepoUrl) -replace '\.git$', '')
+    $repoName = $repoNameOriginal.ToLowerInvariant()
 
     $repoPath = Join-Path $CUSTOM_NODES_DIR $repoName
+    $originalRepoPath = Join-Path $CUSTOM_NODES_DIR $repoNameOriginal
     $disabledRoot = Join-Path $CUSTOM_NODES_DIR ".disabled"
     $disabledMatch = if (Test-Path $disabledRoot) {
         Get-ChildItem -LiteralPath $disabledRoot -Force -Directory -ErrorAction SilentlyContinue |
@@ -686,6 +801,14 @@ function Copy-IfMissing {
     }
     elseif (Test-Path $repoPath) {
         Write-Warn "$repoName already exists but is not a Git checkout; preserving it as unmanaged"
+    }
+    elseif (Test-Path (Join-Path $originalRepoPath ".git")) {
+        # Also handle Windows directories with case-sensitive lookup enabled.
+        Rename-Item -LiteralPath $originalRepoPath -NewName $repoName -ErrorAction Stop
+        Write-Success "Renamed $repoNameOriginal to $repoName"
+    }
+    elseif (Test-Path $originalRepoPath) {
+        Write-Warn "$repoNameOriginal already exists but is not a Git checkout; preserving it as unmanaged"
     }
     elseif ($disabledMatch) {
         Write-Host " [--] $repoName is disabled by ComfyUI-Manager; leaving $($disabledMatch.FullName) untouched"
@@ -1441,6 +1564,7 @@ if ($Steps[1]) {
     if ($installedVersions -notcontains $PYTHON_VERSION) {
         Write-Step "Installing Python $PYTHON_VERSION via pyenv-win..."
         pyenv install $PYTHON_VERSION
+        if ($LASTEXITCODE -ne 0) { throw "Failed to install Python $PYTHON_VERSION." }
         Write-Success "Python $PYTHON_VERSION installed"
     }
     else {
@@ -1449,19 +1573,28 @@ if ($Steps[1]) {
 
     # Set local Python version
     Write-Step "Setting Python version to $PYTHON_VERSION..."
-    Push-Location $BASE_PATH
     if (-not (Test-Path $BASE_PATH)) { New-Item -ItemType Directory -Path $BASE_PATH -Force | Out-Null }
-    pyenv local $PYTHON_VERSION
-    pyenv rehash
-    Pop-Location
-
-    # Verify Python version
-    $pythonCmd = & pyenv which python 2>$null
-    if (-not $pythonCmd) {
-        # Fallback: try shim
-        $pythonCmd = "python"
+    Push-Location $BASE_PATH
+    try {
+        pyenv local $PYTHON_VERSION
+        if ($LASTEXITCODE -ne 0) { throw "Failed to select Python $PYTHON_VERSION." }
+        pyenv rehash
+        if ($LASTEXITCODE -ne 0) { throw "Failed to refresh pyenv shims." }
+        # Resolve while the local version selection is in scope, then keep the
+        # absolute executable path after returning to the caller's directory.
+        $pythonCmd = & pyenv which python
+        if ($LASTEXITCODE -ne 0 -or -not $pythonCmd) {
+            throw "Could not locate Python $PYTHON_VERSION through pyenv."
+        }
+        $pythonCmd = ($pythonCmd | Select-Object -First 1).Trim()
     }
-    $currentPython = & $pythonCmd --version 2>&1 | ForEach-Object { ($_ -split ' ')[1] }
+    finally { Pop-Location }
+
+    # Verify the executable used to create the environment, not the caller's shim.
+    $currentPython = & $pythonCmd -c "import platform; print(platform.python_version())"
+    if ($LASTEXITCODE -ne 0 -or $currentPython -ne $PYTHON_VERSION) {
+        throw "Expected Python $PYTHON_VERSION, but $pythonCmd reported $currentPython."
+    }
     Write-Success "Using Python $currentPython"
 
     # Extract Python wheel tag (e.g., 3.12 -> cp312)
@@ -1485,6 +1618,7 @@ if ($Steps[1]) {
     if (-not (Test-Path $VENV_PATH)) {
         Write-Step "Creating virtual environment at $VENV_PATH..."
         & $pythonCmd -m venv $VENV_PATH
+        if ($LASTEXITCODE -ne 0) { throw "Failed to create the virtual environment at $VENV_PATH." }
         Write-Success "Virtual environment created"
     }
     else {
@@ -1701,6 +1835,7 @@ if ($Steps[5]) {
             Write-Step "Checking out ComfyUI version: $COMFYUI_VERSION"
             Set-Location $COMFYUI_DIR
             git checkout $COMFYUI_VERSION
+            if ($LASTEXITCODE -ne 0) { throw "Failed to check out ComfyUI $COMFYUI_VERSION." }
         }
         Pop-Location
     }
@@ -1712,25 +1847,34 @@ if ($Steps[5]) {
             $currentCommit = git rev-parse HEAD
             $targetCommit = $null
 
+            $previousErrorAction = $ErrorActionPreference
             try {
+                $ErrorActionPreference = "Continue"
                 $targetCommit = git rev-parse --verify $COMFYUI_VERSION 2>$null
+                $targetResolved = $LASTEXITCODE -eq 0
             }
-            catch {
+            finally { $ErrorActionPreference = $previousErrorAction }
+            if (-not $targetResolved) {
                 Write-Step "Fetching updates to resolve version: $COMFYUI_VERSION"
                 git fetch origin
+                if ($LASTEXITCODE -ne 0) { throw "Failed to fetch ComfyUI updates." }
                 try {
+                    $ErrorActionPreference = "Continue"
                     $targetCommit = git rev-parse --verify $COMFYUI_VERSION 2>$null
+                    if ($LASTEXITCODE -ne 0) { $targetCommit = $null }
                 }
-                catch { }
+                finally { $ErrorActionPreference = $previousErrorAction }
             }
 
             if (-not $targetCommit) {
                 Write-Warn "Could not resolve version '$COMFYUI_VERSION'. Attempting checkout..."
                 git checkout $COMFYUI_VERSION
+                if ($LASTEXITCODE -ne 0) { throw "Failed to check out ComfyUI $COMFYUI_VERSION." }
             }
             elseif ($currentCommit -ne $targetCommit) {
                 Write-Step "Checking out ComfyUI version: $COMFYUI_VERSION"
                 git checkout $COMFYUI_VERSION
+                if ($LASTEXITCODE -ne 0) { throw "Failed to check out ComfyUI $COMFYUI_VERSION." }
             }
             else {
                 Write-Success "Already on version: $COMFYUI_VERSION"
@@ -1790,21 +1934,19 @@ if ($Steps[6]) {
     # Core Extensions
     Write-Host "Cloning core extensions..." -ForegroundColor White
     Copy-IfMissing "https://github.com/r-vage/ComfyUI_Eclipse.git"
+    Copy-IfMissing "https://github.com/r-vage/ComfyUI_SmartModelLoader.git"
+    Copy-IfMissing "https://github.com/r-vage/ComfyUI_SmartLLM.git"
     Copy-IfMissing "https://github.com/Comfy-Org/ComfyUI-Manager.git"
 
     # UI & Workflow Tools
     Write-Host ""
     Write-Host "Cloning UI & workflow tools..." -ForegroundColor White
     Copy-IfMissing "https://github.com/BobRandomNumber/ComfyUI-Crystools-MonitorOnly.git"
-    Copy-IfMissing "https://github.com/pythongosssss/ComfyUI-Custom-Scripts"
-    Copy-IfMissing "https://github.com/rgthree/rgthree-comfy"
     Copy-IfMissing "https://github.com/yolain/ComfyUI-Easy-Use.git"
     Copy-IfMissing "https://github.com/cubiq/ComfyUI_essentials.git"
     Copy-IfMissing "https://github.com/MinorBoy/ComfyUI_essentials_mb.git"
     Copy-IfMissing "https://github.com/chrisgoringe/cg-image-filter.git"
-    Copy-IfMissing "https://github.com/ashtar1984/comfyui-find-perfect-resolution"
     Copy-IfMissing "https://github.com/WhatDreamsCost/WhatDreamsCost-ComfyUI"
-    Copy-IfMissing "https://github.com/darksidewalker/ComfyUI-DaSiWa-Nodes"
     Copy-IfMissing "https://github.com/Comfy-Org/Nvidia_RTX_Nodes_ComfyUI"
 
     # Model Support & Optimization
@@ -1837,8 +1979,6 @@ if ($Steps[6]) {
     Copy-IfMissing "https://github.com/chflame163/ComfyUI_LayerStyle_Advance.git"
     Copy-IfMissing "https://github.com/Jonseed/ComfyUI-Detail-Daemon.git"
     Copy-IfMissing "https://github.com/kijai/ComfyUI-KJNodes.git"
-    Copy-IfMissing "https://github.com/ssitu/ComfyUI_UltimateSDUpscale.git"
-    Copy-IfMissing "https://github.com/SeanBRVFX/ComfyUI-CorridorKey"
     Copy-IfMissing "https://github.com/filliptm/ComfyUI_Fill-Nodes.git"
     Copy-IfMissing "https://github.com/shiimizu/ComfyUI-TiledDiffusion"
 
@@ -1869,7 +2009,6 @@ if ($Steps[6]) {
     Copy-IfMissing "https://github.com/kijai/ComfyUI-WanVideoWrapper"
     Copy-IfMissing "https://github.com/kijai/ComfyUI-WanAnimatePreprocess"
     Copy-IfMissing "https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git"
-    Copy-IfMissing "https://github.com/stduhpf/ComfyUI-WanMoeKSampler.git"
     Copy-IfMissing "https://github.com/r-vage/ComfyUI-LTXVideo.git"
 
     Pop-Location
@@ -2270,12 +2409,17 @@ if ($Steps[12]) {
     if (-not (Test-PythonImport "import kornia")) {
         Remove-FlashAttention
     }
-    if ($HARDWARE_BACKEND -eq "nvidia" -and (Test-DistributionInstalled "sageattention") -and -not (Test-SageAttention)) {
-        Write-Warn "SageAttention failed verification; replacing it with $SAGEATTENTION_FALLBACK_VERSION."
-        uv pip uninstall sageattention 2>$null | Out-Null
-        Invoke-SafeCommand "Installing SageAttention $SAGEATTENTION_FALLBACK_VERSION fallback" {
-            uv pip install --reinstall "sageattention==$SAGEATTENTION_FALLBACK_VERSION"
-        } -Optional | Out-Null
+    if (Test-DistributionInstalled "sageattention") {
+        if (Test-ModernSageAttention) {
+            if (-not (Test-SageAttention)) {
+                Write-Warn "SageAttention 2 failed verification; installing the no-compile fallback."
+                Install-SageAttentionFallback
+            }
+        }
+        elseif (-not (Test-SageAttentionFallback)) {
+            Write-Warn "SageAttention fallback failed its import check; reinstalling it."
+            Install-SageAttentionFallback
+        }
     }
 
     $coreImportFailure = $false
@@ -2315,7 +2459,10 @@ if ($Steps[12]) {
         else { Write-Warn "Nunchaku is installed but failed its import probe." }
     }
     if (Test-DistributionInstalled "sageattention") {
-        if (Test-SageAttention) { Write-Success "SageAttention verification" }
+        if ((Test-ModernSageAttention) -and (Test-SageAttention)) { Write-Success "SageAttention verification" }
+        elseif (Test-SageAttentionFallback) {
+            Write-Warn "SageAttention $SAGEATTENTION_FALLBACK_VERSION fallback import; SageAttention 2 integrations are unavailable."
+        }
         else { Write-Warn "SageAttention remains unavailable; ComfyUI can use PyTorch attention." }
     }
 

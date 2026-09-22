@@ -6,6 +6,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## [0.13.4] - 2026-09-22
+
+### Added
+- Included ComfyUI_SmartModelLoader and ComfyUI_SmartLLM in both installers' custom-node lists
+
+### Changed
+- Aligned shared Windows defaults with Linux: PyTorch 2.10.0/cu130, Transformers 5.3.0, ComfyUI 0.37.0, frontend 1.53.6, Nunchaku enabled, and launcher name comfy1
+- Windows now attempts the latest official SageAttention source with matching side-by-side CUDA detection, scoped build settings, architecture verification, and retention of verified existing installations
+- Windows SageAttention fallback and audit now distinguish legacy 1.0.6 from modern integrations, preserve dependencies, and remove failed fallback installations
+- New Windows custom-node clones use lowercase directory names and preserve dots in repository names
+- Removed Custom Scripts, rgthree, Find Perfect Resolution, DaSiWa Nodes, Ultimate SD Upscale, CorridorKey, and WanMoeKSampler from both installers' custom-node lists
+
+### Fixed
+- SageAttention source installs now bypass cached Git wheels and preserve dependencies so PyTorch upgrades trigger a fresh native build against the active environment
+- Corrected invalid Python expressions in Windows SageAttention preflight and isolated optional probe failures from PowerShell 5.1 error handling
+- Windows creates the base directory before entering it and resolves the selected pyenv interpreter before leaving that directory
+- Windows checks native exit codes when selecting Python, creating the venv, fetching/checking out ComfyUI, and installing requirements
+
+**Changed files:** `install_comfy_env.sh`, `install_comfy_env_win.ps1`, `README.md`, `CHANGELOG.md`, `pyproject.toml`
+
+---
+
 ## [0.13.3] - 2026-09-06
 
 ### Fixed
