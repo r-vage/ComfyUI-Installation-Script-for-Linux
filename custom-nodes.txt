@@ -1,0 +1,61 @@
+# Core Extensions
+https://github.com/Comfy-Org/ComfyUI-Manager.git
+https://github.com/r-vage/ComfyUI_Eclipse_Nova.git
+https://github.com/r-vage/ComfyUI_SmartModelLoader_Nova.git
+https://github.com/r-vage/ComfyUI_SmartLLM_Nova.git
+
+# UI & Workflow Tools
+https://github.com/BobRandomNumber/ComfyUI-Crystools-MonitorOnly.git
+https://github.com/cubiq/ComfyUI_essentials.git
+https://github.com/MinorBoy/ComfyUI_essentials_mb.git
+https://github.com/chrisgoringe/cg-image-filter.git
+https://github.com/WhatDreamsCost/WhatDreamsCost-ComfyUI
+https://github.com/Comfy-Org/Nvidia_RTX_Nodes_ComfyUI
+
+# Model Support & Optimization
+https://github.com/welltop-cn/ComfyUI-TeaCache.git
+https://github.com/lldacing/ComfyUI_Patches_ll.git
+
+# Sampling & Scheduling
+https://github.com/r-vage/RES4LYF.git
+https://github.com/mcmonkeyprojects/sd-dynamic-thresholding.git
+https://github.com/ChangeTheConstants/SeedVarianceEnhancer
+https://github.com/wildminder/ComfyUI-DyPE
+https://github.com/Artificial-Sweetener/comfyui-WhiteRabbit
+
+# ControlNet & Advanced Control
+https://github.com/Kosinkadink/ComfyUI-Advanced-ControlNet.git
+https://github.com/Fannovel16/comfyui_controlnet_aux.git
+
+# Image Processing & Effects
+https://github.com/ltdrdata/ComfyUI-Impact-Pack.git
+https://github.com/ltdrdata/ComfyUI-Impact-Subpack.git
+https://github.com/chflame163/ComfyUI_LayerStyle.git
+https://github.com/chflame163/ComfyUI_LayerStyle_Advance.git
+https://github.com/Jonseed/ComfyUI-Detail-Daemon.git
+https://github.com/kijai/ComfyUI-KJNodes.git
+https://github.com/filliptm/ComfyUI_Fill-Nodes.git
+https://github.com/shiimizu/ComfyUI-TiledDiffusion
+
+# Specialized Models
+https://github.com/r-vage/ComfyUI_PuLID_Flux_ll.git
+https://github.com/kijai/ComfyUI-SUPIR.git
+https://github.com/lldacing/ComfyUI_BiRefNet_ll.git
+https://github.com/lbouaraba/comfyui-krea2edit.git
+https://github.com/capitan01R/ComfyUI-Krea2T-Enhancer.git
+https://github.com/kijai/ComfyUI-SCAIL-Pose.git
+
+# Audio & Media
+https://github.com/kijai/ComfyUI-MMAudio
+https://github.com/kijai/ComfyUI-MelBandRoFormer
+https://github.com/mattjohnpowell/comfyui-audio-expo
+
+# Video Processing
+https://github.com/r-vage/ComfyUI-LTXVideo.git
+https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite.git
+https://github.com/Fannovel16/ComfyUI-Frame-Interpolation.git
+https://github.com/kijai/ComfyUI-GIMM-VFI
+https://github.com/GACLove/ComfyUI-VFI
+https://github.com/kijai/ComfyUI-WanVideoWrapper
+https://github.com/kijai/ComfyUI-WanAnimatePreprocess
+https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler.git

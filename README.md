@@ -1,23 +1,23 @@
 # ComfyUI Installation Script for Linux & Windows
 
-Automated installation scripts for ComfyUI on **Linux** and **Windows** systems that handle everything from Python environment setup to custom node installation. These scripts provide a streamlined, dependency-conflict-free installation process with full control over package versions and installation steps.
+The **Linux** and **Windows** installers set up a Python environment, ComfyUI, and custom nodes. Both use the same editable settings and node list, record each run, and offer a dependency and import audit in step 12.
 
 ## 🌟 Features
 
 - **Automated Environment Setup**: Installs pyenv, Python, and creates an isolated virtual environment
-- **Interactive Prompts**: Collects ComfyUI version, optional managed frontend version, and alias name at runtime
+- **Interactive Prompts**: Easy reviews the checkout, frontend, launcher, and sharing choices. Skip loads them from `config`
 - **Version Control**: Pin specific versions of ComfyUI, PyTorch, NumPy, Transformers, and other critical packages
 - **Optional Frontend Pinning**: Pin a frontend per launcher or preserve a custom/existing frontend package
 - **GPU Acceleration**: Supports CUDA 13.0, CUDA 12.8, CUDA 12.6, Linux ROCm 7.1, native Windows ROCm 7.2.1, and CPU-only installations
 - **Performance Optimization**: Verifies exact Flash Attention wheels; attempts the latest SageAttention source with a matching CUDA toolchain and preserves verified installations when a rebuild fails
-- **Custom Node Collection**: Automatically clones and configures 45 popular custom nodes
+- **Custom Node Collection**: Clones repositories from the categorized `custom-nodes.txt` list
 - **Lowercase Cloning**: Clones custom nodes with lowercase directory names to match ComfyUI-Manager convention
 - **Selective Installation**: Choose which components to install via interactive menu
-- **Smart Dependency Management**: Prevents version conflicts by enforcing package versions
+- **Smart Dependency Management**: Uses editable package constraints during installation and verifies explicit pins
 - **Per-Directory Sharing**: Independently centralize models, input, output, user data, and custom_nodes
 - **Multi-Install Support**: Run multiple ComfyUI versions side-by-side with per-version aliases and launchers
 - **Shell Integration**: Adds user-chosen aliases (e.g., `comfy2`, `comfy3`) and retargets a selected name when it already exists
-- **Automatic Alias Naming**: Leaving the alias prompt empty selects `comfy`, then `comfy1`, `comfy2`, and so on
+- **Automatic Alias Naming**: Enter accepts an available name based on the configured alias
 - **Multiple Shell Support**: Auto-detects and configures bash, zsh, and fish shells
 - **Launch Arguments**: Append configurable flags to every generated alias and launcher
 
@@ -41,10 +41,12 @@ Automated installation scripts for ComfyUI on **Linux** and **Windows** systems 
 
 ## 🚀 Quick Start
 
+Clone the repository so that `config`, `custom-nodes.txt`, and `installer_support.py` sit beside the installer. Before running it, check `BASE_PATH` in the section for your operating system. If you plan to run step 6, review the custom-node list as well. [Installer settings](config) · [Custom-node list](custom-nodes.txt)
+
 ### Linux
 
 ```bash
-# Download the script
+# Clone the repository
 git clone https://github.com/r-vage/ComfyUI-Installation-Script-for-Linux.git
 cd ComfyUI-Installation-Script-for-Linux
 
@@ -58,7 +60,7 @@ chmod +x install_comfy_env.sh
 ### Windows
 
 ```powershell
-# Download the script
+# Clone the repository
 git clone https://github.com/r-vage/ComfyUI-Installation-Script-for-Linux.git
 cd ComfyUI-Installation-Script-for-Linux
 
@@ -69,38 +71,49 @@ Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser
 .\install_comfy_env_win.ps1
 ```
 
-> **Note:** The Windows script uses **directory junctions** (similar to symlinks) which work without Administrator privileges. If you need true symlinks, run PowerShell as Administrator.
+> Windows uses junctions for local shared folders and directory symbolic links for UNC network shares.
 
 The script will display your configuration and prompt you to select which installation steps to run.
 
 ## ⚙️ Configuration
 
-Before running the script, you can customize these variables at the top of `install_comfy_env.sh` (Linux) or `install_comfy_env_win.ps1` (Windows):
+Open [config](config) next to the installers. Both scripts read it even when started from another directory. Put shared settings in `[settings]` and platform-specific values in `[linux]` or `[windows]`. A platform entry takes precedence over the same key in `[settings]`. Use UTF-8, plain `true` or `false`, and put `#` comments on their own lines.
 
-### Python Configuration
+If you customized a 0.13.x installer, copy your settings into `config` and your extra repository URLs into `custom-nodes.txt`. Both Easy and Skip read these files.
 
-```bash
-PYTHON_VERSION="3.12.10"          # Python version (3.10.x, 3.11.x, 3.12.x, 3.13.x, 3.14.x recommended)
-VENV_PATH="/mnt/data/AI/comfy_env"  # Virtual environment location
-PYENV_ROOT="${PYENV_ROOT:-$HOME/.pyenv}"  # pyenv installation directory
+### Installation and shared folder paths
+
+Set `BASE_PATH` to an absolute Linux path or a Windows drive or UNC path in the section for your operating system. Each base has one `comfy_env`. Versioned ComfyUI checkouts under that base share the Python packages in it. Launchers and the five default shared folders also live under the base.
+
+```text
+[linux]
+BASE_PATH=/mnt/data/AI
+USER_MODELS_PATH=/mnt/large disk/models
+USER_USERDATA_PATH=BASE_PATH/user
+
+[windows]
+BASE_PATH=D:\AI
+USER_MODELS_PATH=E:\Comfy Models
+USER_USERDATA_PATH=BASE_PATH\user
 ```
 
-> **Windows equivalent:** `$PYTHON_VERSION = "3.12.10"` — venv path defaults to `$BASE_PATH\comfy_env` (e.g. `D:\AI\comfy_env`)
+Set `USE_CUSTOM_SHARED_PATHS=true` to use the five `USER_*_PATH` fields. A blank field uses the usual folder, a relative value such as `storage/models` is joined to `BASE_PATH`, and an absolute path selects that exact location. `BASE_PATH/models` and `BASE_PATH\models` are explicit base-relative forms for Linux and Windows respectively. Enter paths literally. Spaces and matching outer quotes are supported. A Windows UNC target such as `\\nas\ai\models` uses a directory symbolic link and needs permission to create one. Local Windows targets use junctions. Set `USE_CUSTOM_SHARED_PATHS=false` to use the default subfolders for all five.
 
-**Configured Python range**: 3.10.x through 3.14.x. Individual binary packages have narrower matrices; notably, stable Nunchaku 1.2.1 provides wheels only for Python 3.10 through 3.13. The installers validate required wheel tags before installation.
+| Checkout folder | Sharing switch | Optional path | Default under `BASE_PATH` |
+| --- | --- | --- | --- |
+| Models | `SYMLINK_MODELS` | `USER_MODELS_PATH` | `models` |
+| Input | `SYMLINK_INPUT` | `USER_INPUT_PATH` | `input` |
+| Output | `SYMLINK_OUTPUT` | `USER_OUTPUT_PATH` | `output` |
+| User settings and workflows | `SYMLINK_USER` | `USER_USERDATA_PATH` | `user` |
+| Custom nodes | `SYMLINK_CUSTOM_NODES` | `USER_CUSTOM_NODES_PATH` | `custom_nodes` |
 
-### PyTorch Configuration
+Each sharing switch is independent. Step 5 creates the target directory and links the checkout folder when enabled. Turning a switch off uses a local folder on a new checkout and preserves an existing link on a rerun. If an existing local folder and the target both contain user data, the installer reports both paths for manual merging.
 
-```bash
-PYTORCH_VERSION="2.10.0"          # Base PyTorch version
-PYTORCH_WHEEL_VARIANT="cu130"     # CUDA, ROCm, or CPU wheel variant
-```
+### Python and PyTorch
 
-The installers derive the wheel index URL and the matching TorchVision and TorchAudio versions automatically. Users do not need to look up or configure companion-package versions. Unsupported PyTorch releases stop with a clear message rather than installing a potentially ABI-incompatible stack.
+Configure `PYTHON_VERSION`, `PYTORCH_VERSION` and `PYTORCH_WHEEL_VARIANT` in `config`. TorchVision, TorchAudio and the wheel source follow the selected PyTorch version and backend. `MANAGE_PYTHON=false` skips environment creation. `MANAGE_PYTORCH=false` preserves the installed stack. The configured Python range is 3.10 through 3.14. Optional acceleration libraries also need a compatible wheel for that Python version.
 
-> **Windows equivalent:** `$PYTORCH_VERSION = "2.10.0"` with `$PYTORCH_WHEEL_VARIANT = "cu130"` for NVIDIA. Native Windows AMD ROCm remains a separate configuration: PyTorch `2.9.1` with `rocm7.2.1`.
-
-Current post-2.9 compatibility and wheel availability:
+The installers accept these version and channel combinations for PyTorch 2.9.1 and later.
 
 | PyTorch | TorchVision | TorchAudio | Linux variants | Windows variants |
 | --- | --- | --- | --- | --- |
@@ -111,7 +124,7 @@ Current post-2.9 compatibility and wheel availability:
 | `2.12.1` | `0.27.1` | `2.11.0` | `cu126`, `cu130`, `rocm7.1`, `cpu` | `cu126`, `cu130`, `cpu` |
 | `2.13.0` | `0.28.0` | `2.11.0` | `cu126`, `cu130`, `rocm7.1`, `cpu` | `cu126`, `cu130`, `cpu` |
 
-TorchAudio `2.11.0` is its final release and is explicitly forward-compatible with newer Torch releases. The installers validate the selected version/channel pair before installation; notably, `cu128` stops at PyTorch `2.11.0`.
+The installers select TorchAudio `2.11.0` for the PyTorch 2.11–2.13 entries above. They validate the version and channel before installation. PyTorch `2.11.0` is the last entry that accepts `cu128`.
 
 **Available wheel channels**:
 
@@ -124,138 +137,46 @@ Linux ROCm uses the PyTorch wheel index. Native Windows ROCm uses AMD's official
 - **ROCm 7.2.1**: `rocm7.2.1` (supported AMD GPUs/APUs on Windows 11)
 - **CPU only**: `cpu` (no GPU)
 
-Example CUDA 13.0 configuration:
-```bash
-PYTORCH_WHEEL_VARIANT="cu130"
-```
-
-Example Linux ROCm 7.1 configuration (AMD GPUs):
-```bash
-PYTORCH_WHEEL_VARIANT="rocm7.1"
-```
-
-Example native Windows ROCm 7.2.1 configuration:
-```powershell
-$PYTORCH_VERSION = "2.9.1"
-$PYTORCH_WHEEL_VARIANT = "rocm7.2.1"
-```
+For NVIDIA set `PYTORCH_WHEEL_VARIANT=cu130`. Linux AMD can use `PYTORCH_WHEEL_VARIANT=rocm7.1`. For native Windows AMD set `PYTORCH_VERSION=2.9.1` and `PYTORCH_WHEEL_VARIANT=rocm7.2.1` in `[windows]`.
 
 The Windows installer validates Windows 11 and Python 3.12, installs the [official AMD ROCm 7.2.1 SDK and PyTorch wheels](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/install/installrad/windows/install-pytorch.html), disables NVIDIA-only Nunchaku and attention packages, and verifies a real HIP tensor operation. Install [AMD driver 26.2.2](https://www.amd.com/en/resources/support-articles/release-notes/RN-AMDGPU-WINDOWS-PYTORCH-7-2-1.html) first and confirm the GPU or APU appears in AMD's [Radeon](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityrad/windows/windows_compatibility.html) or [Ryzen](https://rocm.docs.amd.com/projects/radeon-ryzen/en/latest/docs/compatibility/compatibilityryz/windows/windows_compatibility.html) support matrix.
 
-Example CPU configuration:
-```bash
-PYTORCH_WHEEL_VARIANT="cpu"
+For a CPU installation set `PYTORCH_WHEEL_VARIANT=cpu`.
+
+### Package versions
+
+Edit `[packages]` in `config` to change a library version for either installer. Enter one named requirement per line. Exact versions, ranges and environment markers are supported. Use `package-name=-` to preserve a package, including its absence. For example, these entries pin NumPy and Transformers and allow Pillow 11.x.
+
+```text
+[packages]
+numpy==2.3.0
+transformers==5.3.0
+pillow>=11,<12
 ```
 
-### Critical Package Versions
+Core, custom-node and performance installs use the same constraints. Steps 9 and 10 also install missing listed packages, including on a fresh install. Step 9 looks for upgrades within the configured bounds. Step 10 enforces the list and the managed PyTorch stack. If the pins cannot be installed or verified, the step fails and logs the reason. Incompatible optional node requirements in step 7 produce a warning naming the node. The PyTorch stack, Nunchaku and the frontend use their dedicated settings.
 
-```bash
-NUMPY_VERSION="2.2.6"             # NumPy version (2.2.x for PyTorch 2.9+)
-TRANSFORMERS_VERSION="5.3.0"      # Transformers (5.x for Qwen3-VL/Mistral3)
-```
+### Easy and Skip
 
-These versions are enforced at the end of installation to override any conflicting dependencies from custom nodes.
+Press Enter for **Easy**. Review the hardware backend, ComfyUI and frontend settings, the launcher alias and arguments, Nunchaku, and the five sharing switches. Linux also offers matching CUDA toolkit installation. Enter accepts the displayed value. At the alias prompt, Easy suggests an available name based on `DEFAULT_ALIAS`. Enter an existing alias explicitly to retarget it in step 11. A `-` at a configuration prompt preserves that setting for this run. Easy can save eligible answers from the selected steps back to `config` after a successful run.
 
-### Installer Configuration Modes
+**Skip** loads the configured alias and all settings and opens the same numbered step selector. Both modes show the resolved locations before installation.
 
-Both installers begin with a mode selector:
+### Run logs
 
-- **Easy** (default on Enter) asks only for the ComfyUI version, managed frontend version, and launcher name. This is the original three-question workflow.
-- **Advanced** asks for the base path; Python, PyTorch, NumPy, and Transformers versions; hardware backend; ComfyUI and frontend policy; Nunchaku library policy; launcher name, arguments, and frontend pinning; and all five sharing policies.
-- **Skip questions** loads the embedded defaults, prints the resolved configuration, and opens the numbered step selector immediately. For example, choose Skip and enter `9-11` to rerun package enforcement and launcher setup without answering configuration questions.
+The installer prints the log path at startup. Look for `logs/install-linux-*.log` or `logs/install-windows-*.log` beside the script. If that directory cannot be written, the installer uses the system temporary directory. The log records the configuration, selected steps, output and errors. The `Run` summary near the end reports completion, warnings, cancellation, or the stage that failed.
 
-Every prompt displays its embedded default. Press Enter to accept it. In Advanced mode, enter `-` to skip/ignore management for that setting and keep its installed state: the installer will not install, upgrade, enforce, remove, relink, regenerate, or save it. Dependent steps are labeled unavailable and are removed even when explicitly selected. A preserved base path still uses the embedded path to locate resources but is not saved.
+**Include step 12 to see unresolved conflicts.** Steps 9 and 10 verify the configured pins. Step 12 checks the whole environment and logs the remaining dependency conflicts and their import results. [Reading the audit results](#custom-node-dependencies-conflict)
 
-Easy mode keeps the familiar prompts:
+### Optional features
 
-```
-Configuration mode:
-  [E]asy (default)
-  [A]dvanced
-  [S]kip questions
-
-Mode [E]:
-  ComfyUI version [0.37.0]:
-  Frontend version [1.53.6]:
-  Launch alias [comfy]:
-```
-
-The folder name is derived automatically: `0.37.0` becomes `ComfyUI_0.37.0`. An empty alias prompt checks existing profiles and launcher files, then suggests the first free name in `comfy`, `comfy1`, `comfy2`, and so on. Skip mode uses the embedded launcher default, currently `comfy1` in both scripts. Entering an existing launcher name explicitly updates that alias or profile function to point to the selected ComfyUI installation.
-
-Advanced hardware selection accepts NVIDIA, AMD/ROCm, CPU, or `-` on both platforms. NVIDIA accepts CUDA aliases such as `13`, `13.0`, and `cu130`. Linux AMD accepts configured ROCm aliases such as `7.1` and `rocm7.1`; Windows AMD accepts `7.2`, `7.2.1`, and `rocm7.2.1`. PyTorch shorthand such as `2.9` is normalized to the newest configured patch (`2.9.1`). The platform, Python, PyTorch, and backend combination is validated before any selected work starts.
-
-After every successful Easy or Advanced run, the installer asks `Save successful choices as new defaults? (y/N)`. Only managed answers whose related selected work succeeded are eligible. `-` answers and values for unselected steps keep their previous defaults. Easy saves only eligible ComfyUI, frontend, and alias answers. Skip never offers saving. Each installer rewrites only its own marked defaults block through a same-directory temporary candidate, parses the candidate, preserves file metadata, and atomically replaces the original. A read-only file or failed validation only emits a warning; the completed installation remains successful.
-
-Frontend management and launcher pinning are separate. Disabling or preserving frontend management never uninstalls an existing package. Launcher files and profile functions pin the frontend only when both frontend management and launcher pinning are enabled. Linux launcher creation is entirely part of step 11, so selecting only steps `9-10` cannot rewrite it.
-
-When sharing is enabled for a new installation, pristine checkout files are copied into an empty or missing shared location without overwriting existing shared files. A `-` sharing answer leaves the corresponding filesystem entry untouched. Existing divergent local and shared data are preserved for manual merging.
-
-**Multiple ComfyUI installations:** run the installer again with another version and alias. All installations share the configured virtual environment; sharing choices decide whether models, input, output, user data, and custom nodes are shared or local.
-
-### Symlink / Junction Configuration
-
-```bash
-SYMLINK_MODELS=true                 # Share models
-SYMLINK_INPUT=true                  # Share input
-SYMLINK_OUTPUT=true                 # Share output
-SYMLINK_USER=true                   # Share settings, workflows, and templates
-SYMLINK_CUSTOM_NODES=true           # Share custom nodes
-USER_MODELS_PATH="/mnt/data/AI/models"          # Centralized models directory
-USER_INPUT_PATH="/mnt/data/AI/input"            # Centralized input directory
-USER_OUTPUT_PATH="/mnt/data/AI/output"          # Centralized output directory
-USER_USERDATA_PATH="/mnt/data/AI/user"          # Centralized user directory (settings, workflows, templates)
-USER_CUSTOM_NODES_PATH="/mnt/data/AI/custom_nodes"  # Centralized custom_nodes directory
-```
-
-> **Windows equivalent:** use `$SYMLINK_MODELS`, `$SYMLINK_INPUT`, `$SYMLINK_OUTPUT`, `$SYMLINK_USER`, and `$SYMLINK_CUSTOM_NODES` with `$true`/`$false`. Paths default to `D:\AI\models`, `D:\AI\input`, `D:\AI\output`, `D:\AI\user`, and `D:\AI\custom_nodes` (using directory junctions instead of symlinks).
-
-**Symlinks allow you to**:
-- Share models across multiple ComfyUI installations
-- Share input images across multiple ComfyUI installations
-- Share custom nodes across multiple ComfyUI installations (useful when testing different ComfyUI versions)
-- Share **user data** (frontend settings, saved workflows, node templates) across all versions — cross-version safe because `comfy.settings.json` is merged against frontend defaults at runtime
-- Store models on a different drive/partition
-- Keep outputs in a centralized location
-
-Set any `SYMLINK_*` variable to `false` to keep that directory local. If an older run already created a link for a disabled path, the installer preserves it and prints removal instructions rather than detaching it automatically.
-
-Migration is conservative: populated local data is copied only when the shared target is empty. If both directories contain data, both are preserved and the link is skipped until you merge them manually. A failed copy never causes the local directory to be removed.
-
-> **Tip — directories outside `BASE_PATH`:**
-> By default, the centralized paths (`USER_MODELS_PATH`, `USER_INPUT_PATH`, `USER_OUTPUT_PATH`, `USER_USERDATA_PATH`, `USER_CUSTOM_NODES_PATH`) are derived from `BASE_PATH`. You can point any of them to a completely different location — for example a larger disk — by editing the *"Derived Paths"* section in the script:
->
-> **Linux:**
-> ```bash
-> USER_MODELS_PATH="/mnt/ssd2/models"             # Models on a fast SSD
-> USER_OUTPUT_PATH="/home/$USER/comfyui_output"   # Output in home directory
-> USER_USERDATA_PATH="/home/$USER/comfyui_user"   # User data in home directory
-> ```
->
-> **Windows:**
-> ```powershell
-> $USER_MODELS_PATH = "E:\models"                         # Models on drive E:
-> $USER_OUTPUT_PATH = "C:\Users\$env:USERNAME\comfyui_out" # Output in user profile
-> ```
->
-> The script creates the target directories automatically and symlinks/junctions them into the ComfyUI tree.
-
-### Optional Features
-
-```bash
-INSTALL_NUNCHAKU=true               # Nunchaku acceleration (requires NVIDIA GPU)
-INSTALL_MATCHING_CUDA_TOOLKIT=true  # Install matching versioned CUDA build packages on Linux
-INSTALL_COMFYUI_FRONTEND=true       # Pin/install the configured frontend package
-PIN_FRONTEND_VERSION_IN_ALIAS=false # Do not reinstall the frontend from the shell/profile alias
-COMFYUI_LAUNCH_ARGS="--multi-user --disable-pinned-memory"
-```
-
-`COMFYUI_LAUNCH_ARGS` is appended after `python main.py` in every generated alias and launcher. Set it to an empty string to launch without predefined flags. Arguments supplied when invoking a launcher are appended after these configured defaults.
+Set `INSTALL_NUNCHAKU`, `INSTALL_COMFYUI_FRONTEND` and `PIN_FRONTEND_VERSION_IN_ALIAS` independently. On Linux, `INSTALL_MATCHING_CUDA_TOOLKIT` controls optional CUDA build tools. Paste launcher flags in `COMFYUI_LAUNCH_ARGS`, for example `--multi-user --disable-pinned-memory`. Quote individual arguments that contain spaces. An empty value launches with only the arguments you pass at runtime.
 
 `INSTALL_NUNCHAKU` controls only step 3's Nunchaku Python/CUDA acceleration library. The installers pin stable [Nunchaku `1.2.1`](https://github.com/nunchaku-ai/nunchaku/releases/tag/v1.2.1), derive its `cu12.8` or `cu13.0` wheel tag from the PyTorch channel, validate OS/Python/PyTorch/CUDA support, and install only the official GitHub wheel. They never fall back to the unrelated PyPI package and never clone or install the `ComfyUI-Nunchaku` custom node. ROCm and CPU configurations mark step 3 unavailable; explicitly selecting it prints a clear warning and leaves it disabled.
 
 Step 8 treats compiled attention extensions as ABI-specific. Linux installs Flash Attention only when the exact official upstream wheel URL exists for the configured Python, Torch, and CUDA-12 stack, forces replacement of an older same-version wheel, and verifies both Flash Attention and Kornia imports. Windows removes Flash Attention because upstream does not publish a matching official Windows wheel. When Flash Attention is unavailable or broken, it is removed so ComfyUI can use PyTorch attention instead of failing during Kornia import.
 
-On Linux, the latest SageAttention source is refreshed from the [official upstream `main` branch](https://github.com/thu-ml/SageAttention) and built only after the installer verifies a matching Torch/CUDA toolkit, `nvcc`, compiler, Ninja, supported GPU architecture, temporary disk space, and memory. This applies to every supported NVIDIA CUDA variant, including `cu128` and `cu130`; SageAttention is not restricted to CUDA 13. When the selected PyTorch CUDA version changes, Step 8 automatically installs NVIDIA's matching versioned `cuda-compiler-X-Y` and `cuda-libraries-dev-X-Y` packages and prefers their side-by-side path, such as `/usr/local/cuda-13.0`, without uninstalling older toolkits or changing the system-wide `/usr/local/cuda` alternative. System package installation runs through `sudo`, so the user can enter a password directly in the console when required. This requires the NVIDIA CUDA package repository to already be configured and can be disabled in Advanced mode. The installer also isolates the source build from stale CUDA environment variables. PyTorch wheels continue to supply their own CUDA runtime and cuDNN libraries. A failed refresh retains an already-working SageAttention installation; if no usable installation remains after a failed toolkit check, compilation, or v2 smoke test, the installer uses the no-compile SageAttention 1.0.6 fallback. That fallback does not satisfy integrations such as the MiniMax H3 patch that explicitly require SageAttention 2. Windows follows the same source-refresh, verification, retention, and fallback policy, with platform-specific toolchain detection and best-effort native compilation (see the Windows troubleshooting section below).
+On Linux, the latest SageAttention source is refreshed from the [official upstream `main` branch](https://github.com/thu-ml/SageAttention) and built only after the installer verifies a matching Torch/CUDA toolkit, `nvcc`, compiler, Ninja, supported GPU architecture, temporary disk space, and memory. This applies to every supported NVIDIA CUDA variant, including `cu128` and `cu130`; SageAttention is not restricted to CUDA 13. When the selected PyTorch CUDA version changes, Step 8 automatically installs NVIDIA's matching versioned `cuda-compiler-X-Y` and `cuda-libraries-dev-X-Y` packages and prefers their side-by-side path, such as `/usr/local/cuda-13.0`, without uninstalling older toolkits or changing the system-wide `/usr/local/cuda` alternative. System package installation runs through `sudo`, so the user can enter a password directly in the console when required. This requires the NVIDIA CUDA package repository to already be configured and can be disabled in `config`. The installer also isolates the source build from stale CUDA environment variables. PyTorch wheels continue to supply their own CUDA runtime and cuDNN libraries. A failed refresh retains an already-working SageAttention installation; if no usable installation remains after a failed toolkit check, compilation, or v2 smoke test, the installer uses the no-compile SageAttention 1.0.6 fallback. That fallback does not satisfy integrations such as the MiniMax H3 patch that explicitly require SageAttention 2. Windows follows the same source-refresh, verification, retention, and fallback policy, with platform-specific toolchain detection and best-effort native compilation (see the Windows troubleshooting section below).
 
 Both installers bypass uv's cache for SageAttention source builds and disable dependency changes during the build. Git wheel caches identify the source commit, which can stay the same after a PyTorch upgrade; refreshing the source and reinstalling alone can reuse an incompatible native extension. After changing PyTorch, rerun steps `8,12` to rebuild and verify the attention libraries. A real source compilation can take several minutes.
 
@@ -272,27 +193,26 @@ The script is divided into 12 steps that you can run selectively:
 3. **Nunchaku** - stable acceleration library only (optional, supported NVIDIA combinations only)
 4. **Face Recognition** - facexlib, insightface, onnxruntime-gpu, facenet_pytorch
 5. **ComfyUI Core** - ComfyUI base installation and requirements
-6. **Custom Nodes** - 45 popular custom nodes (see list below)
+6. **Custom Nodes** - Clone the repositories listed in `custom-nodes.txt`
 7. **Custom Node Dependencies** - Install requirements for active custom nodes; Manager-disabled and legacy `.disabled` nodes are skipped
 8. **Performance Libraries** - llama-cpp-python, verified official Flash Attention wheels, and a verified latest-source SageAttention build with a no-compile fallback
 9. **Upgrade/Pin Packages** - Upgrade selected direct packages without broadly upgrading already-compatible transitive runtime dependencies
-10. **Enforce Versions** - Force exact versions of PyTorch, NumPy, Transformers, ComfyUI Frontend
-11. **Shell Aliases** - Add user-chosen launch alias and `envact` alias to shell config
-12. **Compatibility Audit/Repair** - Run `uv pip check`, apply conservative directional repairs, verify core imports, and report mutually incompatible custom-node requirements without forcing one legacy stack over the managed runtime
+10. **Enforce Versions** - Install and verify the managed PyTorch stack, frontend, and configured package list
+11. **Launchers and shell aliases** - Create launcher files under `BASE_PATH` and add the chosen launch command and `envact` to the shell profile
+12. **Compatibility Audit/Repair** - Run `uv pip check`, apply curated repairs, verify core imports, and test imports for the packages in any remaining conflicts
 
-### Custom Nodes Included (45 nodes)
+### Custom Nodes Included
 
 #### Core Extensions
-- [ComfyUI_Eclipse](https://github.com/r-vage/ComfyUI_Eclipse) - Extended toolkit with Smart LM subsystem
-- [ComfyUI_SmartModelLoader](https://github.com/r-vage/ComfyUI_SmartModelLoader) - Model loading, conditioning, and sampling workflows
-- [ComfyUI_SmartLLM](https://github.com/r-vage/ComfyUI_SmartLLM) - Language and vision models, tagging, and detection
 - [ComfyUI-Manager](https://github.com/Comfy-Org/ComfyUI-Manager) - Node manager
+- [ComfyUI_Eclipse_Nova](https://github.com/r-vage/ComfyUI_Eclipse_Nova) - Extended toolkit with Smart LM subsystem
+- [ComfyUI_SmartModelLoader_Nova](https://github.com/r-vage/ComfyUI_SmartModelLoader_Nova) - Model loading, conditioning, and sampling workflows
+- [ComfyUI_SmartLLM_Nova](https://github.com/r-vage/ComfyUI_SmartLLM_Nova) - Language and vision models, tagging, and detection
 
 > `ComfyUI-GGUF` and `ComfyUI-Florence2` are supplied through Eclipse's external-node integration and are not cloned separately.
 
 #### UI & Workflow Tools
 - [ComfyUI-Crystools-MonitorOnly](https://github.com/BobRandomNumber/ComfyUI-Crystools-MonitorOnly) - System resource monitoring
-- [ComfyUI-Easy-Use](https://github.com/yolain/ComfyUI-Easy-Use) - Simplified nodes
 - [ComfyUI_essentials](https://github.com/cubiq/ComfyUI_essentials) - Essential utilities
 - [ComfyUI_essentials_mb](https://github.com/MinorBoy/ComfyUI_essentials_mb) - Additional essentials
 - [cg-image-filter](https://github.com/chrisgoringe/cg-image-filter) - Image filter/selector
@@ -306,7 +226,6 @@ The script is divided into 12 steps that you can run selectively:
 #### Sampling & Scheduling
 - [RES4LYF](https://github.com/r-vage/RES4LYF) - Advanced samplers, schedulers, and noise types (fork)
 - [sd-dynamic-thresholding](https://github.com/mcmonkeyprojects/sd-dynamic-thresholding) - Dynamic CFG thresholding
-- [ComfyUI-Raffle](https://github.com/r-vage/ComfyUI-Raffle) - Semi-random prompt generator for danbooru tags (fork)
 - [SeedVarianceEnhancer](https://github.com/ChangeTheConstants/SeedVarianceEnhancer) - Adds diversity to Z-Image Turbo outputs
 - [ComfyUI-DyPE](https://github.com/wildminder/ComfyUI-DyPE) - Artifact-free 4K+ image generation
 - [comfyui-WhiteRabbit](https://github.com/Artificial-Sweetener/comfyui-WhiteRabbit) - White Rabbit nodes
@@ -326,9 +245,9 @@ The script is divided into 12 steps that you can run selectively:
 - [ComfyUI-TiledDiffusion](https://github.com/shiimizu/ComfyUI-TiledDiffusion) - Tiled diffusion and VAE processing for large images
 
 #### Specialized Models
+- [ComfyUI_PuLID_Flux_ll](https://github.com/r-vage/ComfyUI_PuLID_Flux_ll) - Face ID for Flux (project fork)
 - [ComfyUI-SUPIR](https://github.com/kijai/ComfyUI-SUPIR) - Super resolution
 - [ComfyUI_BiRefNet_ll](https://github.com/lldacing/ComfyUI_BiRefNet_ll) - Background removal
-- [ComfyUI_PuLID_Flux_ll](https://github.com/r-vage/ComfyUI_PuLID_Flux_ll) - Face ID for Flux (project fork)
 - [comfyui-krea2edit](https://github.com/lbouaraba/comfyui-krea2edit) - Instruction-based Krea 2 image editing
 - [ComfyUI-Krea2T-Enhancer](https://github.com/capitan01R/ComfyUI-Krea2T-Enhancer) - Krea 2 prompt-adherence enhancement
 - [ComfyUI-SCAIL-Pose](https://github.com/kijai/ComfyUI-SCAIL-Pose) - Pose estimation
@@ -339,6 +258,7 @@ The script is divided into 12 steps that you can run selectively:
 - [comfyui-audio-expo](https://github.com/mattjohnpowell/comfyui-audio-expo) - Audio export utilities
 
 #### Video Processing
+- [ComfyUI-LTXVideo](https://github.com/r-vage/ComfyUI-LTXVideo) - LTX video generation
 - [ComfyUI-VideoHelperSuite](https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite) - Video utilities
 - [ComfyUI-Frame-Interpolation](https://github.com/Fannovel16/ComfyUI-Frame-Interpolation) - Video frame interpolation
 - [ComfyUI-GIMM-VFI](https://github.com/kijai/ComfyUI-GIMM-VFI) - GIMM video frame interpolation
@@ -346,13 +266,12 @@ The script is divided into 12 steps that you can run selectively:
 - [ComfyUI-WanVideoWrapper](https://github.com/kijai/ComfyUI-WanVideoWrapper) - Wan video generation
 - [ComfyUI-WanAnimatePreprocess](https://github.com/kijai/ComfyUI-WanAnimatePreprocess) - Wan animate preprocessing
 - [ComfyUI-SeedVR2_VideoUpscaler](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler) - Video upscaling
-- [ComfyUI-LTXVideo](https://github.com/Lightricks/ComfyUI-LTXVideo) - LTX video generation
 
 ## 🎯 Usage
 
 ### Interactive Installation
 
-Run the installer, choose Easy, Advanced, or Skip, then select numbered work:
+Run the installer, choose Easy or Skip, then select numbered work.
 
 ```bash
 ./install_comfy_env.sh
@@ -366,63 +285,65 @@ The step selector accepts individual numbers, spaces or commas, inclusive ranges
 
 **Examples:**
 
-- Easy + Enter keeps the original three-question defaults, then `a` installs all available work.
+- Easy accepts the file defaults at each prompt, then `a` installs all available work.
 - Skip + `9-11` proceeds directly to upgrade/pin, final enforcement, and launcher setup.
 - `1 2 5` sets up Python, PyTorch, and ComfyUI core.
 - `6-7` clones custom nodes and installs their dependencies for an existing checkout.
 - `10` only re-enforces settings that are managed; values entered as `-` stay untouched.
-- `12` audits declared dependencies and runtime imports, repairs the known-safe runtime-package intersection, and reports irreconcilable custom-node constraints.
+- `10,12` enforces the configured versions and then audits the result. For core installation, pinning, launcher setup, and the audit in one run, select `5,9-12`.
+- `12` runs the compatibility audit on an existing environment, including curated repairs and import tests.
 - Selecting an unavailable dependent step prints its reason and removes it.
 
 When step 1 is omitted, package work requires the configured virtual environment to exist. Steps that operate on a checkout likewise require step 5 or an existing configured ComfyUI directory. These checks run before confirmation.
+
 ### Running ComfyUI
 
-After installation, you have several options (examples assume alias `comfy2` and version `0.19.0`):
+Step 11 creates the launchers. The completion summary shows the paths and alias for your checkout. These examples use alias `comfy1` and ComfyUI `0.46.0`.
 
 #### Linux
 
 **Option 1: Launcher script (recommended)**
 ```bash
-/mnt/data/AI/start_comfy2.sh
+/mnt/data/AI/start_comfy1.sh
 ```
 
 **Option 2: Shell alias (if Step 11 was run)**
 ```bash
-comfy2    # Activates the environment and launches ComfyUI
+comfy1    # Activates the environment and launches ComfyUI
 ```
 
 **Option 3: Manual**
 ```bash
 source /mnt/data/AI/comfy_env/bin/activate
-cd /mnt/data/AI/ComfyUI_0.19.0
-python main.py
+cd /mnt/data/AI/ComfyUI_0.46.0
+python main.py --disable-pinned-memory
 ```
 
 #### Windows
 
 **Option 1: Double-click launcher**
 ```
-D:\AI\comfy2.bat
+D:\AI\comfy1.bat
 ```
 
 **Option 2: PowerShell launcher**
 ```powershell
-D:\AI\comfy2.ps1
+& "D:\AI\comfy1.ps1"
 ```
 
 **Option 3: PowerShell alias (if Step 11 was run, after reloading profile)**
 ```powershell
-comfy2
+comfy1
 ```
 
 **Option 4: Manual**
 ```powershell
 & "D:\AI\comfy_env\Scripts\Activate.ps1"
-cd "D:\AI\ComfyUI_0.19.0"
-python main.py
+cd "D:\AI\ComfyUI_0.46.0"
+python main.py --disable-pinned-memory
 ```
 
-With `INSTALL_COMFYUI_FRONTEND=true`, each alias and launcher pins the configured frontend via `uv pip install -q comfyui-frontend-package==VERSION` (an instant no-op when already installed). With it disabled, launchers leave the current/custom frontend untouched. Both modes append `COMFYUI_LAUNCH_ARGS` to `python main.py`.
+Generated launchers pass `COMFYUI_LAUNCH_ARGS` and any additional command-line arguments to ComfyUI. For a manual launch, supply your flags after `main.py`. When frontend management and `PIN_FRONTEND_VERSION_IN_ALIAS` are both enabled, the launcher enforces the selected frontend version before startup.
 
 ### Activating Virtual Environment Only
 
@@ -436,21 +357,9 @@ source /mnt/data/AI/comfy_env/bin/activate
 
 ## 🔧 Customizing Custom Nodes
 
-To add/remove custom nodes, edit the `[6/12] Clone Custom Nodes` section around line 550:
+Edit [custom-nodes.txt](custom-nodes.txt). Put one HTTPS repository URL per line. Start a line with `#` to add a category heading or to skip a URL during cloning. Blank lines can separate groups. For example, `https://github.com/r-vage/ComfyUI_SmartLLM_Nova` and the same URL ending in `.git` select the same node.
 
-```bash
-# Add your custom node:
-clone_if_missing "https://github.com/yourusername/your-custom-node.git"
-
-# Remove a node by commenting it out or deleting the line:
-# clone_if_missing "https://github.com/some/node-you-dont-want.git"
-```
-
-Then run:
-```bash
-./install_comfy_env.sh
-```
-And select steps `6-7` to update custom nodes and their dependencies.
+Step 6 clones missing repositories and respects Manager-disabled nodes. Removing a URL removes it from future clone runs. Step 7 processes requirements for active nodes on disk, including manually installed nodes.
 
 ## 🐛 Troubleshooting
 
@@ -473,17 +382,22 @@ sudo dnf install make gcc patch zlib-devel bzip2 bzip2-devel readline-devel sqli
 
 ### Nunchaku, Flash Attention, or SageAttention Is Unavailable
 
-Nunchaku and the compiled attention accelerators require an NVIDIA configuration with an exact compatible Python, Torch, CUDA, and platform combination. Missing Flash Attention is not fatal: the installers remove an ABI-incompatible extension and ComfyUI uses PyTorch attention. On Linux, a SageAttention preflight, source-build, or smoke-test failure preserves a working installation when possible and otherwise installs SageAttention 1.0.6 as a no-compile fallback. The fallback does not enable nodes that explicitly require SageAttention 2. Windows retains its separate pinned SageAttention policy described below.
+Nunchaku and the compiled attention accelerators require a compatible NVIDIA, Python, PyTorch, and CUDA combination. ComfyUI can use PyTorch attention when Flash Attention is unavailable. Both installers attempt to retain a working SageAttention installation after a failed source build and can try the no-compile 1.0.6 fallback. Nodes that require SageAttention 2 need a verified 2.x build. [Windows toolchain details](#windows-flash-attention-not-available)
 
 If `bz2` or another Python standard-library module cannot import, install the operating system development package and rebuild that Python version through pyenv. The installer reports this condition and never creates a library symlink workaround.
 
 ### Custom Node Dependencies Conflict
 
-Run step 12 after installing custom-node dependencies. It uses `uv pip check`, repairs only known shared intersections, validates ComfyUI core imports, and lists conflicts it intentionally leaves unresolved. When installed generations disagree—for example, legacy `inference` packages versus current `inference-cli`, Hugging Face, or typing libraries—the audit preserves the current managed runtime instead of minimizing the warning count with unsafe downgrades. Step 10 remains available to re-enforce explicitly managed package versions.
+Run step 12 after installing custom-node dependencies or changing pins. It runs `uv pip check` before and after attempting curated repairs. Package choices in `[packages]` take precedence over suggested version changes. A clean final check prints `pip check is clean after curated repair`. If conflicts remain, look for `Remaining tolerated or irreconcilable dependency conflicts` in the log.
 
-```bash
-./install_comfy_env.sh  # Select step 12, or 10-12
+The import summary counts each distribution once, including the packages declaring conflicts and the dependencies they name. Each distinct import runs in a separate process with a 60-second timeout. `PASS` means the displayed import loaded, `FAIL` gives the error or timeout, and `SKIP` gives the reason a test could not run. For example, a report can contain both of these lines.
+
+```text
+The package `inference` requires `numpy>=2.0.0,<2.3.0`, but `2.3.0` is installed
+PASS  inference 0.59.1 (from inference import get_model)
 ```
+
+Here, the import loaded with NumPy 2.3.0 and the installed version still falls outside the declared range. Unresolved conflicts and optional import failures appear as warnings. A failed core check for `bz2`, the managed PyTorch stack, or Kornia fails step 12.
 
 ### Shell Aliases Not Working
 
@@ -556,10 +470,11 @@ Contributions are welcome! Here's how you can help:
 
 ### Reporting Issues
 
-When reporting issues, please include:
-- Your Linux distribution and version
+When reporting an issue, please include the following details.
+
+- Your Linux distribution or Windows version
 - Python version being installed
-- Full error output
+- The run log at the path printed by the installer
 - Which installation step failed
 
 ## 📝 License

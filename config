@@ -1,0 +1,60 @@
+# Both installers read this file beside the script. Use UTF-8, one entry per line.
+# Write paths literally. Spaces and matching outer quotes are supported.
+# Blank fields, relative paths and BASE_PATH/folder resolve under BASE_PATH.
+# Absolute paths select another disk or share. Each installer uses its OS section.
+
+[linux]
+BASE_PATH=/mnt/data/AI
+PYTORCH_WHEEL_VARIANT=cu130
+USER_MODELS_PATH=BASE_PATH/models
+USER_INPUT_PATH=BASE_PATH/input
+USER_OUTPUT_PATH=BASE_PATH/output
+USER_USERDATA_PATH=BASE_PATH/user
+USER_CUSTOM_NODES_PATH=BASE_PATH/custom_nodes
+INSTALL_MATCHING_CUDA_TOOLKIT=true
+
+[windows]
+BASE_PATH=D:\AI
+PYTORCH_WHEEL_VARIANT=cu130
+USER_MODELS_PATH=BASE_PATH\models
+USER_INPUT_PATH=BASE_PATH\input
+USER_OUTPUT_PATH=BASE_PATH\output
+USER_USERDATA_PATH=BASE_PATH\user
+USER_CUSTOM_NODES_PATH=BASE_PATH\custom_nodes
+
+[settings]
+PYTHON_VERSION=3.12.10
+PYTORCH_VERSION=2.10.0
+MANAGE_PYTHON=true
+MANAGE_PYTORCH=true
+DEFAULT_COMFYUI_VERSION=0.46.0
+DEFAULT_FRONTEND_VERSION=1.59.4
+DEFAULT_ALIAS=comfy1
+COMFYUI_LAUNCH_ARGS=--disable-pinned-memory
+INSTALL_NUNCHAKU=true
+INSTALL_COMFYUI_FRONTEND=true
+PIN_FRONTEND_VERSION_IN_ALIAS=true
+# false uses the five default subfolders under BASE_PATH.
+USE_CUSTOM_SHARED_PATHS=true
+# Each switch controls linking that checkout folder to its shared location.
+SYMLINK_MODELS=true
+SYMLINK_INPUT=true
+SYMLINK_OUTPUT=true
+SYMLINK_USER=true
+SYMLINK_CUSTOM_NODES=true
+
+[packages]
+# One named requirement per line. Steps 9 and 10 install and verify these.
+# Use name=- to preserve a package, including its absence.
+numpy==2.3.0
+transformers==5.3.0
+mistral-common>=1.8.6
+ultralytics
+gguf
+pillow>=11,<12
+onnxruntime>=1.15.1,<1.22.0
+click<8.2.0
+aiohttp>=3.9.0,<=3.15.1
+pydantic>=2.8.0,<2.12.0
+protobuf>=6.31.1,<8.0.0
+onnxruntime-gpu>=1.15.1,<1.22.0

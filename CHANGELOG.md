@@ -5,6 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.0] - 2026-11-29
+
+### Added
+
+- Both installers read the same `config` file for package requirements, platform-specific base paths, sharing, acceleration, and launcher settings. Each shared folder accepts a path relative to `BASE_PATH` or an absolute path. Windows also supports UNC targets.
+- Each run writes a timestamped log with the selected steps, output, errors, and final status. The installer prints the path and falls back to the temporary directory when it cannot write a log beside the script.
+- Step 12 tests imports for the packages on both sides of each remaining dependency conflict. The log shows the import, any error or timeout, and counts of passed, failed, and skipped distributions.
+
+### Changed
+
+- Easy is the default setup mode and still prompts for the launcher alias. Skip loads the configured choices and goes straight to step selection. Settings previously entered in Advanced mode can be edited in `config`, including library versions and launcher arguments.
+- Steps 9 and 10 install and verify the requirements in `[packages]`. The same list constrains other installation steps and takes precedence over step 12's suggested package versions. An unsatisfied explicit pin fails the pinning step.
+- Step 6 reads one repository URL per line from `custom-nodes.txt`, with `#` headings for categories. The default list uses the Eclipse, SmartModelLoader, and SmartLLM `_Nova` repositories and drops ComfyUI-Easy-Use.
+- Updated the configured ComfyUI checkout to `0.46.0` and the frontend to `1.59.4`.
+
+### Fixed
+
+- Shared-folder setup checks for overlapping checkout and target paths before linking them.
+- Step 12 distinguishes a failed `uv pip check` command from a completed check that found dependency conflicts.
+
+**Changed files** — `config`, `custom-nodes.txt`, `install_comfy_env.sh`, `install_comfy_env_win.ps1`, `installer_support.py`, `tests/test_storage_config.py`, `tests/test_conflict_imports.py`, `README.md`, `CHANGELOG.md`, `pyproject.toml`
+
+---
 
 ## [0.13.4] - 2026-09-22
 
