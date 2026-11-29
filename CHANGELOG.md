@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.14.1] - 2026-11-29
+
+### Added
+
+- Set `CREATE_LAUNCHER_FILES=false` for an alias-only installation. Step 11 still configures the launch and activation commands. The default is `true`, including for configurations from 0.14.0.
+
+### Fixed
+
+- Bash and Zsh profiles again show a readable, quoted alias with the frontend pin and ComfyUI arguments inline. Fish and PowerShell launch functions also run directly from the profile.
+- Corrected the default frontend pin from `1.59.4` to `1.59.6`.
+
+---
+
 ## [0.14.0] - 2026-11-29
 
 ### Added

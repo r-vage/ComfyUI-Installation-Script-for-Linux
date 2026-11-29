@@ -2,6 +2,8 @@
 
 The **Linux** and **Windows** installers set up a Python environment, ComfyUI, and custom nodes. Both use the same editable settings and node list, record each run, and offer a dependency and import audit in step 12.
 
+**Version 0.14.1** puts the frontend pin directly in the shell launch command. The default frontend is `1.59.6`. Step 11 now supports an alias-only setup on both platforms.
+
 ## 🌟 Features
 
 - **Automated Environment Setup**: Installs pyenv, Python, and creates an isolated virtual environment
@@ -168,9 +170,25 @@ The installer prints the log path at startup. Look for `logs/install-linux-*.log
 
 **Include step 12 to see unresolved conflicts.** Steps 9 and 10 verify the configured pins. Step 12 checks the whole environment and logs the remaining dependency conflicts and their import results. [Reading the audit results](#custom-node-dependencies-conflict)
 
+### Launch aliases and frontend pinning
+
+For an alias-only setup, update or add these entries under the existing `[settings]` section of `config`.
+
+```ini
+DEFAULT_ALIAS=comfy1
+DEFAULT_FRONTEND_VERSION=1.59.6
+INSTALL_COMFYUI_FRONTEND=true
+PIN_FRONTEND_VERSION_IN_ALIAS=true
+CREATE_LAUNCHER_FILES=false
+```
+
+With these settings, step 11 writes `comfy1` to the shell profile and adds `envact` if needed. Launching `comfy1` activates the environment, applies the configured frontend pin when both frontend switches are enabled, then starts ComfyUI. Running `envact` activates the environment on its own.
+
+The default is `CREATE_LAUNCHER_FILES=true`, including when the key is absent. Step 11 then also writes `start_<alias>.sh` on Linux. On Windows it writes `<alias>.ps1` and `<alias>.bat` and creates `envact.bat` if needed. Switching to alias-only mode preserves any previously generated files with their earlier settings.
+
 ### Optional features
 
-Set `INSTALL_NUNCHAKU`, `INSTALL_COMFYUI_FRONTEND` and `PIN_FRONTEND_VERSION_IN_ALIAS` independently. On Linux, `INSTALL_MATCHING_CUDA_TOOLKIT` controls optional CUDA build tools. Paste launcher flags in `COMFYUI_LAUNCH_ARGS`, for example `--multi-user --disable-pinned-memory`. Quote individual arguments that contain spaces. An empty value launches with only the arguments you pass at runtime.
+On Linux, `INSTALL_MATCHING_CUDA_TOOLKIT` controls installation of the optional CUDA build tools.
 
 `INSTALL_NUNCHAKU` controls only step 3's Nunchaku Python/CUDA acceleration library. The installers pin stable [Nunchaku `1.2.1`](https://github.com/nunchaku-ai/nunchaku/releases/tag/v1.2.1), derive its `cu12.8` or `cu13.0` wheel tag from the PyTorch channel, validate OS/Python/PyTorch/CUDA support, and install only the official GitHub wheel. They never fall back to the unrelated PyPI package and never clone or install the `ComfyUI-Nunchaku` custom node. ROCm and CPU configurations mark step 3 unavailable; explicitly selecting it prints a clear warning and leaves it disabled.
 
@@ -198,7 +216,7 @@ The script is divided into 12 steps that you can run selectively:
 8. **Performance Libraries** - llama-cpp-python, verified official Flash Attention wheels, and a verified latest-source SageAttention build with a no-compile fallback
 9. **Upgrade/Pin Packages** - Upgrade selected direct packages without broadly upgrading already-compatible transitive runtime dependencies
 10. **Enforce Versions** - Install and verify the managed PyTorch stack, frontend, and configured package list
-11. **Launchers and shell aliases** - Create launcher files under `BASE_PATH` and add the chosen launch command and `envact` to the shell profile
+11. **Launchers and shell aliases** - Add the chosen launch command and `envact` to the shell profile and optionally create launcher files under `BASE_PATH`
 12. **Compatibility Audit/Repair** - Run `uv pip check`, apply curated repairs, verify core imports, and test imports for the packages in any remaining conflicts
 
 ### Custom Nodes Included
@@ -298,21 +316,24 @@ When step 1 is omitted, package work requires the configured virtual environment
 
 ### Running ComfyUI
 
-Step 11 creates the launchers. The completion summary shows the paths and alias for your checkout. These examples use alias `comfy1` and ComfyUI `0.46.0`.
+After step 11, open a new terminal and enter the launch alias shown in the completion summary. With the example settings, the command is the same in Bash, Zsh, Fish, and PowerShell.
+
+```text
+comfy1
+```
+
+The standalone and manual examples below use ComfyUI `0.46.0`.
 
 #### Linux
 
-**Option 1: Launcher script (recommended)**
+**Standalone launcher (`CREATE_LAUNCHER_FILES=true`)**
+
 ```bash
 /mnt/data/AI/start_comfy1.sh
 ```
 
-**Option 2: Shell alias (if Step 11 was run)**
-```bash
-comfy1    # Activates the environment and launches ComfyUI
-```
+**Manual launch**
 
-**Option 3: Manual**
 ```bash
 source /mnt/data/AI/comfy_env/bin/activate
 cd /mnt/data/AI/ComfyUI_0.46.0
@@ -321,29 +342,27 @@ python main.py --disable-pinned-memory
 
 #### Windows
 
-**Option 1: Double-click launcher**
+**Double-click launcher (`CREATE_LAUNCHER_FILES=true`)**
+
 ```
 D:\AI\comfy1.bat
 ```
 
-**Option 2: PowerShell launcher**
+**PowerShell launcher file (`CREATE_LAUNCHER_FILES=true`)**
+
 ```powershell
 & "D:\AI\comfy1.ps1"
 ```
 
-**Option 3: PowerShell alias (if Step 11 was run, after reloading profile)**
-```powershell
-comfy1
-```
+**Manual launch**
 
-**Option 4: Manual**
 ```powershell
 & "D:\AI\comfy_env\Scripts\Activate.ps1"
 cd "D:\AI\ComfyUI_0.46.0"
 python main.py --disable-pinned-memory
 ```
 
-Generated launchers pass `COMFYUI_LAUNCH_ARGS` and any additional command-line arguments to ComfyUI. For a manual launch, supply your flags after `main.py`. When frontend management and `PIN_FRONTEND_VERSION_IN_ALIAS` are both enabled, the launcher enforces the selected frontend version before startup.
+The launch alias and standalone launchers pass `COMFYUI_LAUNCH_ARGS` followed by any arguments you type. With `COMFYUI_LAUNCH_ARGS=--disable-pinned-memory`, running `comfy1 --multi-user` passes both flags. Leave the setting empty to supply all flags at launch. Quote individual values containing spaces. For a manual launch, supply your flags after `main.py`.
 
 ### Activating Virtual Environment Only
 
@@ -401,30 +420,18 @@ Here, the import loaded with NumPy 2.3.0 and the installed version still falls o
 
 ### Shell Aliases Not Working
 
-#### Linux
-After step 11, you need to reload your shell configuration:
+To refresh an existing alias after an upgrade, keep `DEFAULT_ALIAS` set to the name you already use. In `config`, set `DEFAULT_FRONTEND_VERSION` to the version you want (`1.59.6` for this release) and enable `INSTALL_COMFYUI_FRONTEND` and `PIN_FRONTEND_VERSION_IN_ALIAS`.
 
-```bash
-# For bash
-source ~/.bashrc
+Check that `BASE_PATH` and `DEFAULT_COMFYUI_VERSION` identify the intended checkout. Run the installer, choose **Skip** (`S`), select only **11**, and confirm.
 
-# For zsh
-source ~/.zshrc
+Open a new terminal, or reload the profile in your current shell. To inspect the generated command, substitute your alias name for `comfy1` below.
 
-# For fish
-source ~/.config/fish/config.fish
+- **Bash** — Run `source ~/.bashrc`, then `alias comfy1`.
+- **Zsh** — Run `source ~/.zshrc`, then `alias comfy1`.
+- **Fish** — Run `source ~/.config/fish/config.fish`, then `functions comfy1`.
+- **PowerShell** — Run `. $PROFILE.CurrentUserAllHosts`, then `(Get-Command comfy1 -CommandType Function).Definition`.
 
-# Or just restart your terminal
-```
-
-#### Windows
-After step 11, reload your PowerShell profile:
-
-```powershell
-. $PROFILE
-
-# Or just restart PowerShell
-```
+With the example settings, the definition shows `comfyui-frontend-package==1.59.6` before `main.py`. Step 11 records the pin in the profile. The next launch of `comfy1` applies it to the shared environment.
 
 ### Windows: Execution Policy Error
 

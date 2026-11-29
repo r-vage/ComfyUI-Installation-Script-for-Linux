@@ -41,7 +41,7 @@ $settingKeys = @(
     "BASE_PATH", "USER_MODELS_PATH", "USER_INPUT_PATH", "USER_OUTPUT_PATH", "USER_USERDATA_PATH", "USER_CUSTOM_NODES_PATH",
     "PYTHON_VERSION", "PYTORCH_VERSION", "PYTORCH_WHEEL_VARIANT", "DEFAULT_COMFYUI_VERSION", "DEFAULT_FRONTEND_VERSION",
     "DEFAULT_ALIAS", "COMFYUI_LAUNCH_ARGS", "MANAGE_PYTHON", "MANAGE_PYTORCH", "INSTALL_NUNCHAKU",
-    "INSTALL_COMFYUI_FRONTEND", "PIN_FRONTEND_VERSION_IN_ALIAS", "USE_CUSTOM_SHARED_PATHS",
+    "INSTALL_COMFYUI_FRONTEND", "PIN_FRONTEND_VERSION_IN_ALIAS", "CREATE_LAUNCHER_FILES", "USE_CUSTOM_SHARED_PATHS",
     "SYMLINK_MODELS", "SYMLINK_INPUT", "SYMLINK_OUTPUT", "SYMLINK_USER", "SYMLINK_CUSTOM_NODES"
 )
 $settings = @{}
@@ -84,12 +84,13 @@ foreach ($line in [IO.File]::ReadAllLines($SettingsFile)) {
     if ($settings.ContainsKey("$section.$key")) { throw "$SettingsFile line $lineNumber - duplicate $key" }
     $settings["$section.$key"] = $value
 }
+if (-not $settings.ContainsKey("settings.CREATE_LAUNCHER_FILES")) { $settings["settings.CREATE_LAUNCHER_FILES"] = "true" }
 foreach ($key in $settingKeys) {
     $value = if ($settings.ContainsKey("windows.$key")) { $settings["windows.$key"] } else { $settings["settings.$key"] }
     if (($key -eq "BASE_PATH" -or $key -like "USER_*_PATH") -and $value -match '^([''"])(.*)\1$') {
         $value = $Matches[2]
     }
-    if ($key -match '^(SYMLINK_|INSTALL_|MANAGE_|PIN_FRONTEND_VERSION_IN_ALIAS$|USE_CUSTOM_SHARED_PATHS$)') {
+    if ($key -match '^(SYMLINK_|INSTALL_|MANAGE_|PIN_FRONTEND_VERSION_IN_ALIAS$|CREATE_LAUNCHER_FILES$|USE_CUSTOM_SHARED_PATHS$)') {
         if ($value -notin @("true","false")) { throw "$SettingsFile - $key must be true or false" }
         $value = $value -eq "true"
     }
@@ -1093,7 +1094,8 @@ Write-Host ""
 Write-Host "  Base Path: $BASE_PATH"
 Write-Host "  ComfyUI Location: $COMFYUI_PARENT_DIR\$COMFYUI_DIR_NAME"
 Write-Host "  Virtual Env: $VENV_PATH"
-Write-Host "  Launcher: $(if ($Manage.Launcher) { "$COMFYUI_ALIAS (batch + PowerShell)" } else { "Preserved" })"
+Write-Host "  Launch alias: $(if ($Manage.Launcher) { $COMFYUI_ALIAS } else { "Preserved" })"
+if ($Manage.Launcher) { Write-Host "  Create standalone launcher files: $CREATE_LAUNCHER_FILES" }
 Write-Host "  Launch Arguments: $(if ([string]::IsNullOrWhiteSpace($COMFYUI_LAUNCH_ARGS)) { "None" } else { $COMFYUI_LAUNCH_ARGS })"
 Write-Host ""
 Write-Host "  Custom shared paths: $USE_CUSTOM_SHARED_PATHS"
@@ -1180,7 +1182,7 @@ Write-Host "   7) Install custom node dependencies"
 Write-Host "   8) Performance libraries (llama-cpp, sageattention)"
 Write-Host "   9) Upgrade and pin package versions"
 Write-Host "  10) Enforce final package versions"
-Write-Host "  11) Create launcher scripts and PowerShell aliases ($COMFYUI_ALIAS)"
+Write-Host "  11) Configure PowerShell aliases ($COMFYUI_ALIAS, envact)"
 Write-Host "  12) Compatibility audit and curated repair"
 Write-Host ""
 Write-Host "Unavailable steps:"
@@ -1297,7 +1299,7 @@ $stepNames = @{
     8 = "Performance libraries"
     9 = "Upgrade/pin packages"
     10 = "Enforce final versions"
-    11 = "Launcher scripts and aliases"
+    11 = "Configure PowerShell aliases"
     12 = "Compatibility audit and curated repair"
 }
 foreach ($i in 1..12) {
@@ -1883,7 +1885,7 @@ if ($Steps[10]) {
 if ($Steps[11]) {
     $CurrentStep = "step 11"
 
-    Write-Header "[11/12] Creating Launcher Scripts and PowerShell Aliases"
+    Write-Header "[11/12] Configuring PowerShell Aliases"
 
     $COMFYUI_DIR = Join-Path $COMFYUI_PARENT_DIR $COMFYUI_DIR_NAME
 
@@ -1896,45 +1898,46 @@ if ($Steps[11]) {
     if ($LASTEXITCODE -ne 0) { throw "Invalid launcher arguments in config" }
     $argumentLiterals = @(foreach ($argument in (ConvertFrom-Json -InputObject $argumentJson)) { Quote-LauncherValue $argument })
 
-    $launcherPs1 = Join-Path $COMFYUI_PARENT_DIR "$COMFYUI_ALIAS.ps1"
+    $launchCommand = "& $pythonLiteral main.py @configuredArgs @args"
     $commands = @(
-        "# ComfyUI launcher for $COMFYUI_DIR"
         "& $activateLiteral"
         "Set-Location -LiteralPath $checkoutLiteral -ErrorAction Stop"
+        '$configuredArgs = @(' + ($argumentLiterals -join ', ') + ')'
         if ($Manage.Frontend -and $INSTALL_COMFYUI_FRONTEND -and $PIN_FRONTEND_VERSION_IN_ALIAS) {
             "& $pythonLiteral -m uv pip install -q --no-deps comfyui-frontend-package==$COMFYUI_FRONTEND_VERSION"
-            'if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'
+            "if (`$LASTEXITCODE -eq 0) { $launchCommand }"
         }
-        '$configuredArgs = @(' + ($argumentLiterals -join ', ') + ')'
-        "& $pythonLiteral main.py @configuredArgs @args"
-        'exit $LASTEXITCODE'
+        else { $launchCommand }
     )
-    Set-Content -LiteralPath $launcherPs1 -Value $commands -Encoding UTF8
-    Write-Success "Created launcher: $launcherPs1"
+    if ($CREATE_LAUNCHER_FILES) {
+        $launcherPs1 = Join-Path $COMFYUI_PARENT_DIR "$COMFYUI_ALIAS.ps1"
+        $scriptLines = @("# ComfyUI launcher for $COMFYUI_DIR") + $commands + 'exit $LASTEXITCODE'
+        Set-Content -LiteralPath $launcherPs1 -Value $scriptLines -Encoding UTF8
+        Write-Success "Created launcher: $launcherPs1"
 
-    $launcherBat = Join-Path $COMFYUI_PARENT_DIR "$COMFYUI_ALIAS.bat"
-    @'
+        $launcherBat = Join-Path $COMFYUI_PARENT_DIR "$COMFYUI_ALIAS.bat"
+        @'
 @echo off
 powershell.exe -NoProfile -File "%~dpn0.ps1" %*
 set "comfy_exit=%errorlevel%"
 pause
 exit /b %comfy_exit%
 '@ | Set-Content -LiteralPath $launcherBat -Encoding ASCII
-    Write-Success "Created launcher: $launcherBat"
+        Write-Success "Created launcher: $launcherBat"
 
-    # --- Create envact.bat (shared, only if it doesn't exist) ---
-    $envactBat = Join-Path $COMFYUI_PARENT_DIR "envact.bat"
-    if (-not (Test-Path -LiteralPath $envactBat)) {
-        @"
+        $envactBat = Join-Path $COMFYUI_PARENT_DIR "envact.bat"
+        if (-not (Test-Path -LiteralPath $envactBat)) {
+            @"
 @echo off
 REM Activate ComfyUI venv
 REM Auto-generated by install_comfy_env.ps1
 
 call "$VENV_PATH\Scripts\activate.bat"
-"@ | Set-Content $envactBat -Encoding ASCII
-        Write-Success "Created envact launcher: $envactBat"
-    } else {
-        Write-Success "envact.bat already exists - skipping"
+"@ | Set-Content -LiteralPath $envactBat -Encoding ASCII
+            Write-Success "Created envact launcher: $envactBat"
+        } else {
+            Write-Success "envact.bat already exists - skipping"
+        }
     }
 
     # --- Add or update PowerShell profile functions ---
@@ -1969,12 +1972,12 @@ call "$VENV_PATH\Scripts\activate.bat"
 
     $added = $false
 
-    $launcherLiteral = Quote-LauncherValue $launcherPs1
+    $functionBody = ($commands | ForEach-Object { "    $_" }) -join [Environment]::NewLine
     $funcBlock = @"
 
 # ComfyUI: $COMFYUI_ALIAS -> $COMFYUI_DIR
 function $COMFYUI_ALIAS {
-    & $launcherLiteral @args
+$functionBody
 }
 "@
 
@@ -2026,13 +2029,9 @@ function envact {
     }
     Write-Host "  - envact  : activate environment only"
     Write-Host ""
-    Write-Host "  Batch files:"
-    Write-Host "    $launcherBat"
-    Write-Host "    $envactBat"
-    Write-Host ""
     Write-Host "To use the PowerShell aliases, either:"
     Write-Host "  - Restart PowerShell"
-    Write-Host "  - Or run: . `$PROFILE"
+    Write-Host "  - Or run: . $(Quote-LauncherValue $profilePath)"
     Write-Host ("=" * 67) -ForegroundColor Cyan
 }
 
@@ -2237,35 +2236,19 @@ Write-Host ""
 $launcherBat = Join-Path $COMFYUI_PARENT_DIR "$COMFYUI_ALIAS.bat"
 $launcherPs1 = Join-Path $COMFYUI_PARENT_DIR "$COMFYUI_ALIAS.ps1"
 
-if (Test-Path -LiteralPath $launcherBat) {
+if ($CREATE_LAUNCHER_FILES -and (Test-Path -LiteralPath $launcherBat)) {
     Write-Host "  Batch launcher: $launcherBat" -ForegroundColor White
 }
-if (Test-Path -LiteralPath $launcherPs1) {
+if ($CREATE_LAUNCHER_FILES -and (Test-Path -LiteralPath $launcherPs1)) {
     Write-Host "  PowerShell launcher: $launcherPs1" -ForegroundColor White
 }
 
-if (Test-Path $PROFILE) {
-    $profileContent = Get-Content $PROFILE -Raw -ErrorAction SilentlyContinue
-    if ($profileContent -and $profileContent -match "function $COMFYUI_ALIAS\b") {
-        Write-Host "  PowerShell alias (after reloading profile):" -ForegroundColor White
-        if ($Manage.Frontend -and $INSTALL_COMFYUI_FRONTEND -and $PIN_FRONTEND_VERSION_IN_ALIAS) {
-            Write-Host "    $COMFYUI_ALIAS          # Pin frontend + launch ComfyUI"
-        } elseif ($Manage.Frontend -and $INSTALL_COMFYUI_FRONTEND) {
-            Write-Host "    $COMFYUI_ALIAS          # Launch ComfyUI (frontend managed)"
-        } else {
-            Write-Host "    $COMFYUI_ALIAS          # Launch ComfyUI (frontend unmanaged)"
-        }
-        Write-Host "    envact           # Activate env only"
-        Write-Host ""
-        Write-Host "  Manual activation:" -ForegroundColor White
-    }
-    else {
-        Write-Host "  Manual activation:" -ForegroundColor White
-    }
+$profilePaths = @($PROFILE.CurrentUserAllHosts, $PROFILE) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+if ($profilePaths -and (Select-String -LiteralPath $profilePaths -Pattern "^function $([regex]::Escape($COMFYUI_ALIAS))\s*\{" -Quiet)) {
+    Write-Host "  PowerShell alias (after reloading profile): $COMFYUI_ALIAS"
+    Write-Host "  Venv alias: envact"
 }
-else {
-    Write-Host "  Manual activation:" -ForegroundColor White
-}
+Write-Host "  Manual activation:" -ForegroundColor White
 if ((Test-Path -LiteralPath (Join-Path $VENV_PATH "Scripts\python.exe")) -and (Test-Path -LiteralPath (Join-Path $COMFYUI_DIR "main.py"))) {
     Write-Host "    & `"$VENV_PATH\Scripts\Activate.ps1`"; cd `"$COMFYUI_DIR`"; python main.py $COMFYUI_LAUNCH_ARGS"
 } else {

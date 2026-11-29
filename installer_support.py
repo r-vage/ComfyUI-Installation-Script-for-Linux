@@ -236,13 +236,17 @@ def check_shared_path(local, shared):
             raise ValueError(f"Shared path {shared} overlaps checkout folder {local}")
 
 
-def launcher_arguments(platform, arguments=""):
+def launcher_arguments(platform, arguments="", *literal_words):
     lexer = shlex.shlex(arguments, posix=True)
     lexer.whitespace_split = True
     lexer.commenters = ""
     if platform == "windows":
         lexer.escape = ""  # Backslashes in Windows paths are literal.
         print(json.dumps(list(lexer), ensure_ascii=True))
+    elif platform == "fish":
+        # In Fish single quotes, both backslashes and single quotes need escaping.
+        print(" ".join("'" + word.replace("\\", "\\\\").replace("'", "\\'") + "'"
+                       for word in (*literal_words, *lexer)))
     else:
         print(shlex.join(lexer))
 

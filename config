@@ -28,12 +28,15 @@ PYTORCH_VERSION=2.10.0
 MANAGE_PYTHON=true
 MANAGE_PYTORCH=true
 DEFAULT_COMFYUI_VERSION=0.46.0
-DEFAULT_FRONTEND_VERSION=1.59.4
+DEFAULT_FRONTEND_VERSION=1.59.6
 DEFAULT_ALIAS=comfy1
 COMFYUI_LAUNCH_ARGS=--disable-pinned-memory
 INSTALL_NUNCHAKU=true
 INSTALL_COMFYUI_FRONTEND=true
 PIN_FRONTEND_VERSION_IN_ALIAS=true
+# Step 11 also writes standalone launcher files (.sh on Linux, .ps1 and .bat on Windows).
+# Set false to use only the shell commands.
+CREATE_LAUNCHER_FILES=true
 # false uses the five default subfolders under BASE_PATH.
 USE_CUSTOM_SHARED_PATHS=true
 # Each switch controls linking that checkout folder to its shared location.

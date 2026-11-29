@@ -61,7 +61,7 @@ config_error() { echo "$SETTINGS_FILE${line_number:+:$line_number}: $*" >&2; exi
 setting_keys=(BASE_PATH USER_MODELS_PATH USER_INPUT_PATH USER_OUTPUT_PATH USER_USERDATA_PATH USER_CUSTOM_NODES_PATH
     PYTHON_VERSION PYTORCH_VERSION PYTORCH_WHEEL_VARIANT DEFAULT_COMFYUI_VERSION DEFAULT_FRONTEND_VERSION
     DEFAULT_ALIAS COMFYUI_LAUNCH_ARGS MANAGE_PYTHON MANAGE_PYTORCH INSTALL_MATCHING_CUDA_TOOLKIT INSTALL_NUNCHAKU
-    INSTALL_COMFYUI_FRONTEND PIN_FRONTEND_VERSION_IN_ALIAS USE_CUSTOM_SHARED_PATHS SYMLINK_MODELS SYMLINK_INPUT
+    INSTALL_COMFYUI_FRONTEND PIN_FRONTEND_VERSION_IN_ALIAS CREATE_LAUNCHER_FILES USE_CUSTOM_SHARED_PATHS SYMLINK_MODELS SYMLINK_INPUT
     SYMLINK_OUTPUT SYMLINK_USER SYMLINK_CUSTOM_NODES)
 declare -A settings setting_lines package_names
 PACKAGE_PINS=()
@@ -102,6 +102,8 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     trim "${line#*=}"; settings[$section.$key]="$REPLY"
     setting_lines[$section.$key]=$line_number
 done < "$SETTINGS_FILE"
+# Config files from 0.14.0 created launchers by default.
+: "${settings[settings.CREATE_LAUNCHER_FILES]=true}"
 for key in "${setting_keys[@]}"; do
     value="${settings[linux.$key]-${settings[settings.$key]-}}"
     line_number="${setting_lines[linux.$key]-${setting_lines[settings.$key]-}}"
@@ -109,7 +111,7 @@ for key in "${setting_keys[@]}"; do
         BASE_PATH|USER_*_PATH)
             case "$value" in \"*\"|\'*\') value="${value:1:${#value}-2}" ;; esac ;;
         COMFYUI_LAUNCH_ARGS) ;;
-        SYMLINK_*|INSTALL_*|PIN_FRONTEND_VERSION_IN_ALIAS|USE_CUSTOM_SHARED_PATHS|MANAGE_*)
+        SYMLINK_*|INSTALL_*|PIN_FRONTEND_VERSION_IN_ALIAS|CREATE_LAUNCHER_FILES|USE_CUSTOM_SHARED_PATHS|MANAGE_*)
             value="${value,,}"
             [[ "$value" == true || "$value" == false ]] || config_error "$key must be true or false" ;;
         *) [[ -n "$value" ]] || config_error "Missing $key" ;;
@@ -823,6 +825,7 @@ echo "  Base Path: $BASE_PATH"
 echo "  ComfyUI Location: $COMFYUI_PARENT_DIR/$COMFYUI_DIR_NAME"
 echo "  Virtual Env: $VENV_PATH"
 $MANAGE_LAUNCHER && echo "  Aliases: $COMFYUI_ALIAS (launch), envact (activate venv)" || echo "  Launchers: Preserved"
+$MANAGE_LAUNCHER && echo "  Create standalone launcher files: $CREATE_LAUNCHER_FILES"
 echo "  Launch Arguments: ${COMFYUI_LAUNCH_ARGS:-None}"
 echo ""
 echo "  Custom shared paths: $USE_CUSTOM_SHARED_PATHS"
@@ -1888,23 +1891,33 @@ COMFYUI_DIR="${COMFYUI_DIR:-${COMFYUI_PARENT_DIR}/${COMFYUI_DIR_NAME}}"
 LAUNCHER_SCRIPT="$COMFYUI_PARENT_DIR/start_${COMFYUI_ALIAS}.sh"
 LAUNCH_ARG_WORDS=$("$VENV_PATH/bin/python" "$SUPPORT" launcher-args linux "$COMFYUI_LAUNCH_ARGS")
 printf -v ACTIVATE_WORD '%q' "$VENV_PATH/bin/activate"
-printf -v FISH_ACTIVATE_WORD '%q' "$VENV_PATH/bin/activate.fish"
 printf -v COMFY_DIR_WORD '%q' "$COMFYUI_DIR"
-printf -v LAUNCHER_WORD '%q' "$LAUNCHER_SCRIPT"
+FRONTEND_REQUIREMENT=""
+if $MANAGE_FRONTEND && $INSTALL_COMFYUI_FRONTEND && $PIN_FRONTEND_VERSION_IN_ALIAS; then
+    FRONTEND_REQUIREMENT="comfyui-frontend-package==$COMFYUI_FRONTEND_VERSION"
+fi
+
+# Quote the whole alias for profile loading, after quoting its individual words for launch.
+print_shell_alias() {
+    local command="$2" quote="'" escaped_quote="'\\''"
+    printf "alias %s='%s'\n" "$1" "${command//"$quote"/"$escaped_quote"}"
+}
 
 # Function to add or update aliases in a bash/zsh config file.
 add_bash_aliases() {
     local config_file="$1"
     local config_name="$2"
     local added=0
-    local alias_comment alias_definition
+    local alias_comment alias_definition alias_command="source $ACTIVATE_WORD"
 
-    if $MANAGE_FRONTEND && $INSTALL_COMFYUI_FRONTEND && $PIN_FRONTEND_VERSION_IN_ALIAS; then
+    if [[ -n "$FRONTEND_REQUIREMENT" ]]; then
         alias_comment="# ComfyUI: ${COMFYUI_ALIAS} -> $COMFYUI_DIR (frontend $COMFYUI_FRONTEND_VERSION)"
+        alias_command+=" && command python -m uv pip install -q --no-deps $FRONTEND_REQUIREMENT"
     else
         alias_comment="# ComfyUI: ${COMFYUI_ALIAS} -> $COMFYUI_DIR"
     fi
-    printf -v alias_definition 'alias %s=%q' "$COMFYUI_ALIAS" "source $ACTIVATE_WORD && cd $COMFY_DIR_WORD && $LAUNCHER_WORD"
+    alias_command+=" && cd $COMFY_DIR_WORD && command python main.py${LAUNCH_ARG_WORDS:+ $LAUNCH_ARG_WORDS}"
+    alias_definition=$(print_shell_alias "$COMFYUI_ALIAS" "$alias_command")
 
     # Show existing ComfyUI-related aliases for context
     if [ -f "$config_file" ]; then
@@ -1937,7 +1950,7 @@ add_bash_aliases() {
         {
             echo ""
             echo "$alias_comment"
-            echo "$alias_definition"
+            printf '%s\n' "$alias_definition"
         } >> "$config_file"
         echo "  ✓ Added alias '${COMFYUI_ALIAS}' to $config_name"
         added=1
@@ -1949,7 +1962,7 @@ add_bash_aliases() {
     else
         {
             echo "# ComfyUI: ${ENVACT_ALIAS} -> $VENV_PATH"
-            printf 'alias %s=%q\n' "$ENVACT_ALIAS" "source $ACTIVATE_WORD"
+            print_shell_alias "$ENVACT_ALIAS" "source $ACTIVATE_WORD"
         } >> "$config_file"
         echo "  ✓ Added alias '${ENVACT_ALIAS}' to $config_name"
         added=1
@@ -1964,9 +1977,20 @@ add_bash_aliases() {
 add_fish_functions() {
     local config_file="$1"
     local added=0
-    local function_comment
+    local function_comment function_body fish_activate fish_checkout fish_args
+    fish_activate=$("$VENV_PATH/bin/python" "$SUPPORT" launcher-args fish "" "$VENV_PATH/bin/activate.fish")
+    fish_checkout=$("$VENV_PATH/bin/python" "$SUPPORT" launcher-args fish "" "$COMFYUI_DIR")
+    fish_args=$("$VENV_PATH/bin/python" "$SUPPORT" launcher-args fish "$COMFYUI_LAUNCH_ARGS")
+    function_body=$(
+        printf 'function %s\n    source %s; or return\n' "$COMFYUI_ALIAS" "$fish_activate"
+        if [[ -n "$FRONTEND_REQUIREMENT" ]]; then
+            printf '    command python -m uv pip install -q --no-deps %s; or return\n' "$FRONTEND_REQUIREMENT"
+        fi
+        printf '    cd -- %s; or return\n' "$fish_checkout"
+        printf '    command python main.py%s $argv\nend\n' "${fish_args:+ $fish_args}"
+    )
 
-    if $MANAGE_FRONTEND && $INSTALL_COMFYUI_FRONTEND && $PIN_FRONTEND_VERSION_IN_ALIAS; then
+    if [[ -n "$FRONTEND_REQUIREMENT" ]]; then
         function_comment="# ComfyUI: ${COMFYUI_ALIAS} -> $COMFYUI_DIR (frontend $COMFYUI_FRONTEND_VERSION)"
     else
         function_comment="# ComfyUI: ${COMFYUI_ALIAS} -> $COMFYUI_DIR (frontend not pinned on launch)"
@@ -1987,17 +2011,13 @@ add_fish_functions() {
     if [ -f "$config_file" ] && grep -q "^function ${COMFYUI_ALIAS}\$" "$config_file"; then
         local temp_config
         temp_config=$(mktemp "${config_file}.tmp.XXXXXX")
-        if ! NEW_COMMENT="$function_comment" FISH_ACTIVATE="$FISH_ACTIVATE_WORD" COMFY_DIR="$COMFY_DIR_WORD" LAUNCHER="$LAUNCHER_WORD" awk \
+        if ! NEW_COMMENT="$function_comment" NEW_FUNCTION="$function_body" awk \
             -v comment_prefix="# ComfyUI: ${COMFYUI_ALIAS} -> " \
             -v function_header="function ${COMFYUI_ALIAS}" \
             '
                 index($0, comment_prefix) == 1 { print ENVIRON["NEW_COMMENT"]; next }
                 $0 == function_header {
-                    print function_header
-                    print "    source " ENVIRON["FISH_ACTIVATE"]
-                    print "    cd " ENVIRON["COMFY_DIR"]
-                    print "    " ENVIRON["LAUNCHER"] " $argv"
-                    print "end"
+                    print ENVIRON["NEW_FUNCTION"]
                     replacing = 1
                     depth = 1
                     next
@@ -2025,11 +2045,7 @@ add_fish_functions() {
         {
             echo ""
             echo "$function_comment"
-            echo "function ${COMFYUI_ALIAS}"
-            echo "    source $FISH_ACTIVATE_WORD"
-            echo "    cd $COMFY_DIR_WORD"
-            echo "    $LAUNCHER_WORD \$argv"
-            echo "end"
+            printf '%s\n' "$function_body"
         } >> "$config_file"
         echo "  ✓ Added function '${COMFYUI_ALIAS}' to Fish config"
         added=1
@@ -2042,7 +2058,7 @@ add_fish_functions() {
         {
             echo "# ComfyUI: ${ENVACT_ALIAS} -> $VENV_PATH"
             echo "function ${ENVACT_ALIAS}"
-            echo "    source $FISH_ACTIVATE_WORD"
+            printf '    source %s\n' "$fish_activate"
             echo "end"
         } >> "$config_file"
         echo "  ✓ Added function '${ENVACT_ALIAS}' to Fish config"
@@ -2124,30 +2140,19 @@ echo "════════════════════════�
 # ============================================================================
 # Create Launcher Script
 # ============================================================================
-echo ""
-echo "═══════════════════════════════════════════════════════════════════"
-echo "  Creating ComfyUI Launcher Script"
-echo "═══════════════════════════════════════════════════════════════════"
-echo ""
-
-# Ensure COMFYUI_DIR is set (may not be if STEP_5 was skipped)
-COMFYUI_DIR="${COMFYUI_DIR:-${COMFYUI_PARENT_DIR}/${COMFYUI_DIR_NAME}}"
-
-{
-    echo "#!/bin/bash"
-    echo "set -e"
-    if $MANAGE_FRONTEND && $INSTALL_COMFYUI_FRONTEND && $PIN_FRONTEND_VERSION_IN_ALIAS; then
-        printf '%q -m uv pip install -q --no-deps %q\n' "$VENV_PATH/bin/python" "comfyui-frontend-package==$COMFYUI_FRONTEND_VERSION"
-    fi
-    printf 'cd -- %q\n' "$COMFYUI_DIR"
-    printf 'exec %q main.py %s "$@"\n' "$VENV_PATH/bin/python" "$LAUNCH_ARG_WORDS"
-} > "$LAUNCHER_SCRIPT"
-
-# Make executable
-chmod +x "$LAUNCHER_SCRIPT"
-
-echo "✓ Launcher script created at: $LAUNCHER_SCRIPT"
-echo "  You can start ComfyUI by running: $LAUNCHER_SCRIPT"
+if $CREATE_LAUNCHER_FILES; then
+    {
+        echo "#!/bin/bash"
+        echo "set -e"
+        if [[ -n "$FRONTEND_REQUIREMENT" ]]; then
+            printf '%q -m uv pip install -q --no-deps --python %q %q\n' "$VENV_PATH/bin/python" "$VENV_PATH/bin/python" "$FRONTEND_REQUIREMENT"
+        fi
+        printf 'cd -- %q\n' "$COMFYUI_DIR"
+        printf 'exec %q main.py %s "$@"\n' "$VENV_PATH/bin/python" "$LAUNCH_ARG_WORDS"
+    } > "$LAUNCHER_SCRIPT"
+    chmod +x "$LAUNCHER_SCRIPT"
+    echo "✓ Launcher script created at: $LAUNCHER_SCRIPT"
+fi
 
 fi  # End STEP_11
 
@@ -2340,7 +2345,7 @@ fi
 echo ""
 echo "Available start methods for the configured checkout:"
 EXPECTED_LAUNCHER_SCRIPT="${COMFYUI_PARENT_DIR}/start_${COMFYUI_ALIAS}.sh"
-if [ -f "$EXPECTED_LAUNCHER_SCRIPT" ]; then
+if $CREATE_LAUNCHER_FILES && [ -f "$EXPECTED_LAUNCHER_SCRIPT" ]; then
     echo "  Launcher: $EXPECTED_LAUNCHER_SCRIPT"
 fi
 if grep -q "alias ${COMFYUI_ALIAS}=" "$HOME/.bashrc" 2>/dev/null || \
