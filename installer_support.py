@@ -1,5 +1,7 @@
 """Operations shared by the installers after Python is available."""
 
+import argparse
+import asyncio
 import json
 import os
 import re
@@ -10,6 +12,7 @@ import sys
 import tempfile
 from importlib.metadata import PackageNotFoundError, distribution, version
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 def verify_packages(requirements):
@@ -27,7 +30,7 @@ def verify_packages(requirements):
                 env.pop(key, None)
             result = subprocess.run(
                 ["uv", "pip", "install", "--check", "--no-deps", "--no-index",
-                 "--python", sys.executable, *requirements], env=env,
+                 "--python", sys.executable, *requirements], env=env, check=False,
             )
             return result.returncode == 0
 
@@ -49,7 +52,16 @@ def verify_packages(requirements):
 
 # These distributions share a namespace, expose a lazy API, or have an empty
 # package initializer. Probe an import used by their callers.
+MCP_IMPORTS = {
+    "comfy-mcp": "comfy_mcp.server:main",
+    "comfy-cli": "comfy_cli.__main__:main",
+    "mcp": "mcp",
+    "pydantic": "pydantic:BaseModel",
+    "anyio": "anyio",
+}
+
 CONFLICT_IMPORTS = {
+    **MCP_IMPORTS,
     "cuda-bindings": "cuda.bindings.runtime",
     "google-ai-generativelanguage": "google.ai.generativelanguage",
     "google-genai": "google.genai",
@@ -127,7 +139,7 @@ def probe_import(target, timeout=60):
         result = subprocess.run(
             [sys.executable, "-I", "-B", "-X", "utf8", "-c", IMPORT_PROBE, target],
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            encoding="utf-8", errors="replace", timeout=timeout,
+            encoding="utf-8", errors="replace", timeout=timeout, check=False,
         )
     except subprocess.TimeoutExpired:
         return f"timed out after {timeout}s"
@@ -145,7 +157,10 @@ def check_conflict_imports(report):
     if not names:
         print("  SKIP  No package names recognized in the uv report.")
         return False
+    return check_package_imports(names, "Conflict imports")
 
+
+def check_package_imports(names, heading):
     results = {}
     passed = failed = skipped = 0
     for name in names:
@@ -172,8 +187,220 @@ def check_conflict_imports(report):
         else:
             print(f"  PASS  {label} ({statement})", flush=True)
             passed += 1
-    print(f"Conflict imports ({len(names)} distributions) - {passed} passed, {failed} failed, {skipped} skipped.")
+    print(f"{heading} ({len(names)} distributions) - {passed} passed, {failed} failed, {skipped} skipped.", flush=True)
     return failed == 0
+
+
+# 0.8.0 added COMFY_PROJECT, which anchors CLI calls to the chosen checkout.
+COMFY_MCP_REQUIREMENTS = ("comfy-mcp>=0.8.0", "comfy-cli>=1.14.0")
+MCP_CLIENT_DESTINATIONS = {
+    "claude-code": ".mcp.json in the project where you run Claude Code",
+    "claude-desktop": "Claude Desktop > Settings > Developer > Edit Config, then restart the app",
+    "cursor": ".cursor/mcp.json in your project, or ~/.cursor/mcp.json for all projects",
+    "codex": "~/.codex/config.toml for Codex CLI, the IDE extension and local ChatGPT desktop sessions",
+    "cline": "Cline > MCP Servers > Configure > Configure MCP Servers (including in VSCodium)",
+    "vscode": "~/.copilot/mcp-config.json for the VS Code Copilot agent (under COPILOT_HOME if set)",
+    "vscode-editor": ".vscode/mcp.json for a VS Code editor-managed workspace configuration",
+    "visual-studio": r".vs\mcp.json in the Visual Studio solution directory",
+}
+
+
+def read_mcp_settings(path, *, windows):
+    settings = {"MCP_CLIENTS": "", "MCP_SERVER_NAME": "comfy-mcp", "COMFY_LOCAL_URL": ""}
+    seen = set()
+    try:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except FileNotFoundError:
+        lines = []
+    for number, line in enumerate(lines, 1):
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        key, sep, value = line.partition("=")
+        key = key.strip().upper()
+        if not sep or key not in settings:
+            raise ValueError(f"{path}:{number}: expected MCP_CLIENTS, MCP_SERVER_NAME or COMFY_LOCAL_URL as KEY=value")
+        if key in seen:
+            raise ValueError(f"{path}:{number}: duplicate {key}")
+        seen.add(key)
+        settings[key] = value.strip()
+
+    name = settings["MCP_SERVER_NAME"]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+        raise ValueError(f"{path}: use letters, digits, underscores or hyphens for MCP_SERVER_NAME")
+    url = settings["COMFY_LOCAL_URL"]
+    if url:
+        try:
+            address = urlsplit(url if "://" in url else f"http://{url}")
+            if (address.scheme != "http" or not address.hostname or address.port == 0 or address.username is not None
+                    or address.path not in ("", "/") or address.query or address.fragment
+                    or "\\" in url or any(c.isspace() for c in url)):
+                raise ValueError
+        except ValueError:
+            raise ValueError(f"{path}: COMFY_LOCAL_URL must be a ComfyUI address such as http://127.0.0.1:8188") from None
+
+    choices = [choice.strip().lower() for choice in settings["MCP_CLIENTS"].split(",") if choice.strip()]
+    if choices == ["all"]:
+        clients = list(MCP_CLIENT_DESTINATIONS)
+    else:
+        clients = list(dict.fromkeys("codex" if choice == "chatgpt-desktop" else choice for choice in choices))
+        for client in clients:
+            if client not in MCP_CLIENT_DESTINATIONS:
+                raise ValueError(f"{path}: unknown MCP_CLIENTS selection {client!r}. Use all by itself or "
+                                 f"choose from {', '.join(MCP_CLIENT_DESTINATIONS)}, chatgpt-desktop")
+    if not windows and "visual-studio" in clients:
+        clients.remove("visual-studio")
+        if "visual-studio" in choices:
+            print("Visual Studio uses a Windows executable. Select visual-studio in the Windows installer.")
+    return name, clients, url
+
+
+def toml_string(value):
+    # JSON basic strings also quote TOML paths. Keep non-BMP Unicode literal.
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def write_mcp_client_files(run_log, clients, name, server):
+    if not clients:
+        return
+    directory = run_log.with_name(f"{run_log.stem}-mcp")
+    # Publish the set together. Each installer's log name is unique to its run.
+    with tempfile.TemporaryDirectory(dir=run_log.parent) as temporary:
+        draft = Path(temporary) / "clients"
+        draft.mkdir()
+        for client in clients:
+            if client == "codex":
+                table = f"mcp_servers.{name}"
+                lines = [f"[{table}]", f"command = {toml_string(server['command'])}", "", f"[{table}.env]"]
+                lines.extend(f"{key} = {toml_string(value)}" for key, value in server["env"].items())
+                (draft / "codex.toml").write_text("\n".join(lines) + "\n", encoding="utf-8")
+            else:
+                entry = {"command": server["command"], "args": [], "env": server["env"]}
+                if client in ("claude-code", "cursor", "vscode", "vscode-editor", "visual-studio"):
+                    entry["type"] = "stdio"
+                if client == "vscode":
+                    entry["tools"] = ["*"]
+                key = "servers" if client in ("vscode-editor", "visual-studio") else "mcpServers"
+                doc = json.dumps({key: {name: entry}}, indent=2, ensure_ascii=False)
+                (draft / f"{client}.json").write_text(doc + "\n", encoding="utf-8")
+        draft.rename(directory)
+    print(f"MCP client files: {directory}")
+    print(f"Merge the {name!r} entry from your file into the app's configuration:")
+    for client in clients:
+        filename = "codex.toml" if client == "codex" else f"{client}.json"
+        print(f"  {filename} -> {MCP_CLIENT_DESTINATIONS[client]}")
+
+
+def venv_program(env_dir, name):
+    if os.name == "nt":
+        return env_dir / "Scripts" / f"{name}.exe"
+    return env_dir / "bin" / name
+
+
+def check_comfy_mcp(*, required=False):
+    try:
+        version("comfy-mcp")
+    except PackageNotFoundError:
+        if required:
+            print(f"FAIL  The requested comfy-mcp distribution is missing from {sys.prefix}.", flush=True)
+            return False
+        print(f"Local ComfyUI MCP server check skipped (not installed in {sys.prefix}).")
+        return True
+    print(f"Checking local ComfyUI MCP server in {sys.prefix}", flush=True)
+    versions_ok = verify_packages(COMFY_MCP_REQUIREMENTS)
+    imports_ok = check_package_imports(MCP_IMPORTS, "MCP imports")
+    if not versions_ok or not imports_ok:
+        return False
+    for name in ("comfy-mcp", "comfy"):
+        subprocess.run([venv_program(Path(sys.prefix), name), "--version"],
+                       stdin=subprocess.DEVNULL, check=True, timeout=30)
+    return True
+
+
+def verify_mcp_workspace(checkout, server_env):
+    result = subprocess.run(
+        [server_env["COMFY_BIN"], "--json", "--where", "local", "which"], cwd=checkout,
+        env={**os.environ, **server_env, "PYTHONIOENCODING": "utf-8"}, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, encoding="utf-8", check=False, timeout=30,
+    )
+    if result.returncode:
+        raise ValueError(f"comfy which failed for {checkout} (exit {result.returncode}): {result.stdout.strip()}")
+    try:
+        workspace = Path(json.loads(result.stdout)["data"]["workspace_path"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"comfy which did not report a workspace for {checkout}: {result.stdout.strip()}") from error
+    if not workspace.is_absolute() or not workspace.is_dir() or not checkout.samefile(workspace):
+        raise ValueError(f"comfy-cli selected {workspace}. Expected the ComfyUI checkout at {checkout}.")
+    print(f"Verified comfy-cli workspace: {checkout}", flush=True)
+
+
+async def initialize_mcp(server):
+    # Import the client only after the installer has resolved and checked the SDK.
+    from mcp import ClientSession, StdioServerParameters, stdio_client
+
+    async with stdio_client(StdioServerParameters(**server)) as (reader, writer):
+        async with ClientSession(reader, writer) as session:
+            await session.initialize()
+    print("MCP stdio handshake passed.", flush=True)
+
+
+def install_mcp_packages(policy_args):
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--preserve-file", type=Path)
+    options, uv_args = parser.parse_known_args(policy_args)
+    with tempfile.TemporaryDirectory() as temporary:
+        if options.preserve_file:
+            # uv's --excludes removes dependency edges. Keep them visible to the
+            # resolver so a required preserved package cannot silently go missing.
+            pins = []
+            for package in options.preserve_file.read_text(encoding="utf-8-sig").splitlines():
+                try:
+                    installed_version = version(package)
+                except PackageNotFoundError:
+                    pins.append(f"{package}<0,>=0")
+                    print(f"Preserving {package} as absent during MCP setup.", flush=True)
+                else:
+                    pins.append(f"{package}=={installed_version}")
+                    print(f"Preserving {package} {installed_version} during MCP setup.", flush=True)
+            constraints = Path(temporary) / "preserved.txt"
+            constraints.write_text("\n".join(pins) + "\n", encoding="utf-8")
+            uv_args.extend(["--constraint", str(constraints)])
+        subprocess.run(["uv", "pip", "install", "--python", sys.executable, *uv_args, *COMFY_MCP_REQUIREMENTS],
+                       check=True)
+
+
+def install_comfy_mcp(checkout, settings_file, run_log, *policy_args):
+    name, clients, url = read_mcp_settings(Path(settings_file), windows=os.name == "nt")
+    checkout = Path(checkout).resolve()
+    if not (checkout / "main.py").is_file():
+        raise ValueError(f"Missing ComfyUI main.py in {checkout}. Check the configured checkout or run step 5.")
+    comfy_env = Path(sys.prefix)
+    try:
+        installed = version("comfy-mcp")
+    except PackageNotFoundError:
+        print(f"Installing comfy-mcp in {comfy_env} with the configured package constraints.", flush=True)
+    else:
+        print(f"Found comfy-mcp {installed} in {comfy_env}. Checking the configured requirements.", flush=True)
+    install_mcp_packages(policy_args)
+    if not check_comfy_mcp(required=True):
+        raise ValueError("The requested MCP installation failed its version or import checks.")
+    server = {
+        "command": str(venv_program(comfy_env, "comfy-mcp")),
+        "env": {
+            "COMFY_BIN": str(venv_program(comfy_env, "comfy")),
+            "COMFY_PROJECT": str(checkout),
+            "VIRTUAL_ENV": str(comfy_env),
+        },
+    }
+    if url:
+        server["env"]["COMFY_LOCAL_URL"] = url
+    verify_mcp_workspace(checkout, server["env"])
+    try:
+        asyncio.run(asyncio.wait_for(initialize_mcp(server), timeout=60))
+    except asyncio.TimeoutError:
+        raise ValueError("MCP stdio initialization timed out after 60 seconds.") from None
+    write_mcp_client_files(Path(run_log), clients, name, server)
+    print("Local MCP server settings for your app (stdio):")
+    print(json.dumps(server, indent=2, ensure_ascii=False))
 
 
 def save_defaults(filename, platform, changes):
@@ -256,6 +483,11 @@ def main(command, *args):
         return 0 if verify_packages(args) else 1
     if command == "check-conflict-imports":
         return 0 if check_conflict_imports(*args) else 1
+    if command == "install-comfy-mcp":
+        install_comfy_mcp(*args)
+        return 0
+    if command == "check-comfy-mcp":
+        return 0 if check_comfy_mcp(required="--required" in args) else 1
     if command == "save":
         save_defaults(args[0], args[1], args[2:])
     elif command == "check-shared":
@@ -270,5 +502,5 @@ def main(command, *args):
 if __name__ == "__main__":
     try:
         sys.exit(main(*sys.argv[1:]))
-    except (OSError, ValueError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         sys.exit(str(error))

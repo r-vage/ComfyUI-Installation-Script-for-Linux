@@ -1,8 +1,8 @@
 # ComfyUI Installation Script for Linux & Windows
 
-The **Linux** and **Windows** installers set up a Python environment, ComfyUI, and custom nodes. Both use the same editable settings and node list, record each run, and offer a dependency and import audit in step 12.
+The **Linux** and **Windows** installers set up a Python environment, ComfyUI, and custom nodes. Both use the same editable settings and node list, record each run, and offer a dependency and import audit in step 13.
 
-**Version 0.14.1** puts the frontend pin directly in the shell launch command. The default frontend is `1.59.6`. Step 11 now supports an alias-only setup on both platforms.
+**Version 0.15.0** adds the optional local ComfyUI MCP server in step 6. The installer verifies the checkout and starts a test connection before writing the client files selected in `mcp-config`. Step 12 configures launchers. Step 13 checks dependencies and imports in the shared environment.
 
 ## 🌟 Features
 
@@ -43,7 +43,7 @@ The **Linux** and **Windows** installers set up a Python environment, ComfyUI, a
 
 ## 🚀 Quick Start
 
-Clone the repository so that `config`, `custom-nodes.txt`, and `installer_support.py` sit beside the installer. Before running it, check `BASE_PATH` in the section for your operating system. If you plan to run step 6, review the custom-node list as well. [Installer settings](config) · [Custom-node list](custom-nodes.txt)
+Clone the repository so the settings files and `installer_support.py` sit beside the installer. Set `BASE_PATH` for your operating system in `config`. For step 6, review the optional AI client choices in `mcp-config`. For step 7, choose the repositories in `custom-nodes.txt`. [Installer settings](config) · [MCP settings](mcp-config) · [Custom-node list](custom-nodes.txt)
 
 ### Linux
 
@@ -156,11 +156,11 @@ transformers==5.3.0
 pillow>=11,<12
 ```
 
-Core, custom-node and performance installs use the same constraints. Steps 9 and 10 also install missing listed packages, including on a fresh install. Step 9 looks for upgrades within the configured bounds. Step 10 enforces the list and the managed PyTorch stack. If the pins cannot be installed or verified, the step fails and logs the reason. Incompatible optional node requirements in step 7 produce a warning naming the node. The PyTorch stack, Nunchaku and the frontend use their dedicated settings.
+Core, custom-node and performance installs use the same constraints. Steps 10 and 11 also install missing listed packages, including on a fresh install. Step 10 looks for upgrades within the configured bounds. Step 11 enforces the list and the managed PyTorch stack. If the pins cannot be installed or verified, the step fails and logs the reason. Incompatible optional node requirements in step 8 produce a warning naming the node. The PyTorch stack, Nunchaku and the frontend use their dedicated settings.
 
 ### Easy and Skip
 
-Press Enter for **Easy**. Review the hardware backend, ComfyUI and frontend settings, the launcher alias and arguments, Nunchaku, and the five sharing switches. Linux also offers matching CUDA toolkit installation. Enter accepts the displayed value. At the alias prompt, Easy suggests an available name based on `DEFAULT_ALIAS`. Enter an existing alias explicitly to retarget it in step 11. A `-` at a configuration prompt preserves that setting for this run. Easy can save eligible answers from the selected steps back to `config` after a successful run.
+Press Enter for **Easy**. Review the hardware backend, ComfyUI and frontend settings, the launcher alias and arguments, Nunchaku, and the five sharing switches. Linux also offers matching CUDA toolkit installation. Enter accepts the displayed value. At the alias prompt, Easy suggests an available name based on `DEFAULT_ALIAS`. Enter an existing alias explicitly to retarget it in step 12. A `-` at a configuration prompt preserves that setting for this run. Easy can save eligible answers from the selected steps back to `config` after a successful run.
 
 **Skip** loads the configured alias and all settings and opens the same numbered step selector. Both modes show the resolved locations before installation.
 
@@ -168,7 +168,7 @@ Press Enter for **Easy**. Review the hardware backend, ComfyUI and frontend sett
 
 The installer prints the log path at startup. Look for `logs/install-linux-*.log` or `logs/install-windows-*.log` beside the script. If that directory cannot be written, the installer uses the system temporary directory. The log records the configuration, selected steps, output and errors. The `Run` summary near the end reports completion, warnings, cancellation, or the stage that failed.
 
-**Include step 12 to see unresolved conflicts.** Steps 9 and 10 verify the configured pins. Step 12 checks the whole environment and logs the remaining dependency conflicts and their import results. [Reading the audit results](#custom-node-dependencies-conflict)
+**Include step 13 to see unresolved conflicts.** Steps 10 and 11 verify the configured pins. Step 13 checks the whole environment and logs the remaining dependency conflicts and their import results. [Reading the audit results](#custom-node-dependencies-conflict)
 
 ### Launch aliases and frontend pinning
 
@@ -182,9 +182,9 @@ PIN_FRONTEND_VERSION_IN_ALIAS=true
 CREATE_LAUNCHER_FILES=false
 ```
 
-With these settings, step 11 writes `comfy1` to the shell profile and adds `envact` if needed. Launching `comfy1` activates the environment, applies the configured frontend pin when both frontend switches are enabled, then starts ComfyUI. Running `envact` activates the environment on its own.
+With these settings, step 12 writes `comfy1` to the shell profile and adds `envact` if needed. Launching `comfy1` activates the environment, applies the configured frontend pin when both frontend switches are enabled, then starts ComfyUI. Running `envact` activates the environment on its own.
 
-The default is `CREATE_LAUNCHER_FILES=true`, including when the key is absent. Step 11 then also writes `start_<alias>.sh` on Linux. On Windows it writes `<alias>.ps1` and `<alias>.bat` and creates `envact.bat` if needed. Switching to alias-only mode preserves any previously generated files with their earlier settings.
+The default is `CREATE_LAUNCHER_FILES=true`, including when the key is absent. Step 12 then also writes `start_<alias>.sh` on Linux. On Windows it writes `<alias>.ps1` and `<alias>.bat` and creates `envact.bat` if needed. Switching to alias-only mode preserves any previously generated files with their earlier settings.
 
 ### Optional features
 
@@ -192,32 +192,81 @@ On Linux, `INSTALL_MATCHING_CUDA_TOOLKIT` controls installation of the optional 
 
 `INSTALL_NUNCHAKU` controls only step 3's Nunchaku Python/CUDA acceleration library. The installers pin stable [Nunchaku `1.2.1`](https://github.com/nunchaku-ai/nunchaku/releases/tag/v1.2.1), derive its `cu12.8` or `cu13.0` wheel tag from the PyTorch channel, validate OS/Python/PyTorch/CUDA support, and install only the official GitHub wheel. They never fall back to the unrelated PyPI package and never clone or install the `ComfyUI-Nunchaku` custom node. ROCm and CPU configurations mark step 3 unavailable; explicitly selecting it prints a clear warning and leaves it disabled.
 
-Step 8 treats compiled attention extensions as ABI-specific. Linux installs Flash Attention only when the exact official upstream wheel URL exists for the configured Python, Torch, and CUDA-12 stack, forces replacement of an older same-version wheel, and verifies both Flash Attention and Kornia imports. Windows removes Flash Attention because upstream does not publish a matching official Windows wheel. When Flash Attention is unavailable or broken, it is removed so ComfyUI can use PyTorch attention instead of failing during Kornia import.
+Step 9 treats compiled attention extensions as ABI-specific. Linux installs Flash Attention only when the exact official upstream wheel URL exists for the configured Python, Torch, and CUDA-12 stack, forces replacement of an older same-version wheel, and verifies both Flash Attention and Kornia imports. Windows removes Flash Attention because upstream does not publish a matching official Windows wheel. When Flash Attention is unavailable or broken, it is removed so ComfyUI can use PyTorch attention instead of failing during Kornia import.
 
-On Linux, the latest SageAttention source is refreshed from the [official upstream `main` branch](https://github.com/thu-ml/SageAttention) and built only after the installer verifies a matching Torch/CUDA toolkit, `nvcc`, compiler, Ninja, supported GPU architecture, temporary disk space, and memory. This applies to every supported NVIDIA CUDA variant, including `cu128` and `cu130`; SageAttention is not restricted to CUDA 13. When the selected PyTorch CUDA version changes, Step 8 automatically installs NVIDIA's matching versioned `cuda-compiler-X-Y` and `cuda-libraries-dev-X-Y` packages and prefers their side-by-side path, such as `/usr/local/cuda-13.0`, without uninstalling older toolkits or changing the system-wide `/usr/local/cuda` alternative. System package installation runs through `sudo`, so the user can enter a password directly in the console when required. This requires the NVIDIA CUDA package repository to already be configured and can be disabled in `config`. The installer also isolates the source build from stale CUDA environment variables. PyTorch wheels continue to supply their own CUDA runtime and cuDNN libraries. A failed refresh retains an already-working SageAttention installation; if no usable installation remains after a failed toolkit check, compilation, or v2 smoke test, the installer uses the no-compile SageAttention 1.0.6 fallback. That fallback does not satisfy integrations such as the MiniMax H3 patch that explicitly require SageAttention 2. Windows follows the same source-refresh, verification, retention, and fallback policy, with platform-specific toolchain detection and best-effort native compilation (see the Windows troubleshooting section below).
+On Linux, the latest SageAttention source is refreshed from the [official upstream `main` branch](https://github.com/thu-ml/SageAttention) and built only after the installer verifies a matching Torch/CUDA toolkit, `nvcc`, compiler, Ninja, supported GPU architecture, temporary disk space, and memory. This applies to every supported NVIDIA CUDA variant, including `cu128` and `cu130`; SageAttention is not restricted to CUDA 13. When the selected PyTorch CUDA version changes, Step 9 automatically installs NVIDIA's matching versioned `cuda-compiler-X-Y` and `cuda-libraries-dev-X-Y` packages and prefers their side-by-side path, such as `/usr/local/cuda-13.0`, without uninstalling older toolkits or changing the system-wide `/usr/local/cuda` alternative. System package installation runs through `sudo`, so the user can enter a password directly in the console when required. This requires the NVIDIA CUDA package repository to already be configured and can be disabled in `config`. The installer also isolates the source build from stale CUDA environment variables. PyTorch wheels continue to supply their own CUDA runtime and cuDNN libraries. A failed refresh retains an already-working SageAttention installation; if no usable installation remains after a failed toolkit check, compilation, or v2 smoke test, the installer uses the no-compile SageAttention 1.0.6 fallback. That fallback does not satisfy integrations such as the MiniMax H3 patch that explicitly require SageAttention 2. Windows follows the same source-refresh, verification, retention, and fallback policy, with platform-specific toolchain detection and best-effort native compilation (see the Windows troubleshooting section below).
 
-Both installers bypass uv's cache for SageAttention source builds and disable dependency changes during the build. Git wheel caches identify the source commit, which can stay the same after a PyTorch upgrade; refreshing the source and reinstalling alone can reuse an incompatible native extension. After changing PyTorch, rerun steps `8,12` to rebuild and verify the attention libraries. A real source compilation can take several minutes.
+Both installers bypass uv's cache for SageAttention source builds and disable dependency changes during the build. Git wheel caches identify the source commit, which can stay the same after a PyTorch upgrade; refreshing the source and reinstalling alone can reuse an incompatible native extension. After changing PyTorch, rerun steps `9,13` to rebuild and verify the attention libraries. A real source compilation can take several minutes.
 
-ComfyUI-Manager-disabled nodes are preserved. Step 6 recognizes repositories moved into `custom_nodes/.disabled/<node>` and does not clone a second active copy. Step 7 never installs requirements from that quarantine folder or from legacy top-level `<node>.disabled` directories.
+ComfyUI-Manager-disabled nodes are preserved. Step 7 recognizes repositories moved into `custom_nodes/.disabled/<node>` and does not clone a second active copy. Step 8 never installs requirements from that quarantine folder or from legacy top-level `<node>.disabled` directories.
 
 ## 📦 What Gets Installed
 
 ### Installation Steps
 
-The script is divided into 12 steps that you can run selectively:
+The installer offers 13 steps. If you saved a selection from v0.14.1, increase each number from 6 through 12 by one.
 
 1. **Python Environment** - pyenv, Python version, virtual environment
 2. **PyTorch** - compatible PyTorch, TorchVision, and TorchAudio stack for NVIDIA CUDA, Linux or Windows ROCm, or CPU
 3. **Nunchaku** - stable acceleration library only (optional, supported NVIDIA combinations only)
 4. **Face Recognition** - facexlib, insightface, onnxruntime-gpu, facenet_pytorch
 5. **ComfyUI Core** - ComfyUI base installation and requirements
-6. **Custom Nodes** - Clone the repositories listed in `custom-nodes.txt`
-7. **Custom Node Dependencies** - Install requirements for active custom nodes; Manager-disabled and legacy `.disabled` nodes are skipped
-8. **Performance Libraries** - llama-cpp-python, verified official Flash Attention wheels, and a verified latest-source SageAttention build with a no-compile fallback
-9. **Upgrade/Pin Packages** - Upgrade selected direct packages without broadly upgrading already-compatible transitive runtime dependencies
-10. **Enforce Versions** - Install and verify the managed PyTorch stack, frontend, and configured package list
-11. **Launchers and shell aliases** - Add the chosen launch command and `envact` to the shell profile and optionally create launcher files under `BASE_PATH`
-12. **Compatibility Audit/Repair** - Run `uv pip check`, apply curated repairs, verify core imports, and test imports for the packages in any remaining conflicts
+6. **Local ComfyUI MCP server** - Install Comfy-Org’s `comfy-mcp` and its CLI in `comfy_env` for use with an MCP-compatible app
+7. **Custom Nodes** - Clone the repositories listed in `custom-nodes.txt`
+8. **Custom Node Dependencies** - Install requirements for active custom nodes; Manager-disabled and legacy `.disabled` nodes are skipped
+9. **Performance Libraries** - llama-cpp-python, verified official Flash Attention wheels, and a verified latest-source SageAttention build with a no-compile fallback
+10. **Upgrade/Pin Packages** - Upgrade selected direct packages without broadly upgrading already-compatible transitive runtime dependencies
+11. **Enforce Versions** - Install and verify the managed PyTorch stack, frontend, and configured package list
+12. **Launchers and shell aliases** - Add the chosen launch command and `envact` to the shell profile and optionally create launcher files under `BASE_PATH`
+13. **Compatibility Audit/Repair** - Check shared dependencies, apply curated repairs, and test core imports, conflicting packages, and an installed MCP server
+
+### Optional local MCP server
+
+For an existing installation, choose **Skip** and enter **6**. This works even with the default `INSTALL_COMFY_MCP=false`. Set it to `true` in `config` to include MCP whenever you select `a` for all steps. On a fresh install the step runs after ComfyUI core.
+
+Step 6 installs `comfy-mcp>=0.8.0` and `comfy-cli>=1.14.0` in `BASE_PATH/comfy_env` using your `[packages]` constraints. Reruns reuse compatible installations. Before writing client files, the installer checks imports and executable versions, verifies that `comfy --json --where local which` resolves to your selected checkout, and opens a test MCP connection over standard input and output (stdio). ComfyUI can be stopped during setup. Your AI app starts its own MCP process when you connect. [Comfy-Org’s setup guide](https://github.com/Comfy-Org/comfy-mcp#configure-your-ai-client)
+
+Leave Pydantic out of `[packages]` to let the resolver install a compatible version for ComfyUI and MCP. If you add a pin, step 6 respects it. For example, the MCP SDK 2.3.0 requires `pydantic>=2.12.0`. An explicit `pydantic=-` preserves the installed version or its absence. If that prevents resolution, step 6 logs the error. Selecting `6,13` lets the audit finish and returns a failing exit status for the requested setup. [MCP SDK package metadata](https://pypi.org/pypi/mcp/2.3.0/json)
+
+Step 13 checks the server and CLI versions and tests imports for both, the MCP SDK, Pydantic, and AnyIO. When you select step 6 in the same run, a missing or broken MCP installation fails the run. During an audit-only run, a missing server is reported as skipped and a broken installation produces a warning.
+
+#### Connect your AI app
+
+1. Edit `mcp-config` beside the installers. The supplied `MCP_CLIENTS=all` generates examples for every supported local client on your platform. You can choose a comma-separated list. This example selects Codex and Cursor and uses ComfyUI’s standard local address.
+
+   ```text
+   MCP_CLIENTS=codex,cursor
+   MCP_SERVER_NAME=comfy-mcp
+   COMFY_LOCAL_URL=http://127.0.0.1:8188
+   ```
+
+   If you launch ComfyUI with `--port 8190`, set `COMFY_LOCAL_URL=http://127.0.0.1:8190`. Clear the value to let `comfy-cli` choose the local address. For two checkouts running at once, give each launcher its own port and each client entry its matching URL and a distinct `MCP_SERVER_NAME`. [ComfyUI address settings](https://github.com/Comfy-Org/comfy-mcp#targeting-a-non-default-comfyui-address)
+
+2. Run step **6**. The log prints the absolute server command, the CLI path (`COMFY_BIN`), the checkout (`COMFY_PROJECT`), and `VIRTUAL_ENV`. It also lists the generated files in a sibling folder named after the log, ending in `-mcp`. Each run gets its own folder. A blank `MCP_CLIENTS` or a missing `mcp-config` gives you just the connection block in the log.
+3. Open the destination for your app below. For a new configuration, copy the file there under the destination name. For an existing configuration, merge just your named server entry or TOML tables. Use paths for the machine where the client launches the server. [MCP client settings](mcp-config)
+
+| App and selection | Where to use the generated file | How to check |
+| --- | --- | --- |
+| Claude Code · `claude-code` | Merge `claude-code.json` into `.mcp.json` at the root of the project where you run Claude. | Open Claude Code in that project, approve the server, and run `/mcp`. [Claude Code](https://code.claude.com/docs/en/mcp) |
+| Claude Desktop · `claude-desktop` | Open **Settings → Developer → Edit Config**. Merge `claude-desktop.json` into `claude_desktop_config.json`, then fully quit and reopen Claude. | Look for your server in the tools menu. [Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers) |
+| Cursor · `cursor` | Merge `cursor.json` into `.cursor/mcp.json` in the project or `~/.cursor/mcp.json` for all local projects. | Check that the server is enabled in Cursor’s MCP settings. [Cursor](https://cursor.com/docs/mcp) |
+| Codex CLI / IDE · `codex`, or local ChatGPT desktop · `chatgpt-desktop` | Both selections generate `codex.toml`. Merge its tables once into `~/.codex/config.toml` on the same host. ChatGPT desktop also offers **Settings → MCP servers**. | Open a local session and type `/mcp`. In a terminal, `codex mcp get comfy-mcp` shows the saved entry. [OpenAI](https://learn.chatgpt.com/docs/extend/mcp) |
+| Cline in VSCodium or VS Code · `cline` | In Cline, open **MCP Servers → Configure → Configure MCP Servers**. Merge `cline.json` into the file it opens. | Check the connection in Cline’s MCP Servers panel. [Cline guide](https://docs.cline.bot/mcp/mcp-overview) · [Cline on Open VSX](https://open-vsx.org/extension/saoudrizwan/claude-dev) |
+| VS Code with GitHub Copilot · `vscode` | Merge `vscode.json` into `~/.copilot/mcp-config.json` (under `COPILOT_HOME` if set). For an editor-managed `.vscode/mcp.json`, select `vscode-editor` and use `vscode-editor.json`. | In the intended Copilot session, open **Chat: Open Customizations → MCP Servers**. [VS Code configuration reference](https://code.visualstudio.com/docs/agents/reference/mcp-configuration) |
+| Visual Studio on Windows · `visual-studio` | Merge `visual-studio.json` into `.vs\mcp.json` in your solution directory. | Enable the server’s tools in GitHub Copilot Chat. [Visual Studio](https://learn.microsoft.com/en-us/visualstudio/ide/mcp-servers) |
+
+**Using the VSCodium terminal?** Choose the client you run there, such as `codex` or `claude-code`. Choose `cline` when you want the tools in Cline’s sidebar. To check the connection, start ComfyUI with your usual launcher and ask the client to call `server_info` and report the checkout, Python environment, and server address. [Comfy-Org’s connection check](https://github.com/Comfy-Org/comfy-mcp#targeting-a-non-default-comfyui-address)
+
+**ChatGPT in a browser** can reach this local server through OpenAI’s Secure MCP Tunnel. This requires an eligible workspace, a tunnel ID, and a runtime API key. On the ComfyUI machine, use the tunnel client’s `sample_mcp_stdio_local` profile. Set its MCP command to the absolute `comfy-mcp` executable printed by step 6 and supply the printed environment values to that process. Use the tunnel client’s own credential settings for its key. Check the profile with `tunnel-client doctor --profile local-stdio --explain`, then start it with `tunnel-client run --profile local-stdio`. [Secure MCP Tunnel setup](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+In ChatGPT, open **Plugins → Add custom MCP server → Connection → Tunnel**, select the same tunnel and review the discovered tools. If you already host an HTTPS MCP endpoint, the same dialog accepts its URL. `COMFY_LOCAL_URL` is the address of ComfyUI’s own API. [ChatGPT web setup](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+
+#### Generate your first image with a saved workflow
+
+1. Start the intended ComfyUI checkout with its launcher. Open a working text-to-image workflow and check its prompt and save destination.
+2. For unattended generation, choose a workflow that can reach its save node without manual input. For example, in a copy of `IGEN_ONE_MS_Nova.json`, use the text prompt branch, set **Smart Folder** to a batch of one and enable **Auto confirm** in **Image Selector**. In **Wildcard Processor → Fixed**, enter your prompt in **Result**. Keep the **Save Images** node’s folder and filename settings.
+3. Use **Export (API)** to save a separate file such as `first-image-api.json`. The frontend resolves Eclipse Nova’s custom routing nodes during export. Its selector can reset on serialization, so check the **Image Selector** node’s `inputs.configuration` in the API copy and set its `auto_confirm` field to `true` for the unattended run. Keep the editable workflow JSON for reopening the canvas.
+4. Close the browser tab and leave ComfyUI running. Give the AI app the absolute path to the API export on the machine running MCP. For example, ask it to “Call `run_workflow` with this file and `wait=false`. Use the returned prompt ID to check `job` until it finishes, then show me the final PNG from the save node.” Look for the returned filename and subfolder in the checkout’s output directory or the configured shared output folder. [ComfyUI MCP workflow tools](https://github.com/Comfy-Org/comfy-mcp#tools)
 
 ### Custom Nodes Included
 
@@ -304,19 +353,20 @@ The step selector accepts individual numbers, spaces or commas, inclusive ranges
 **Examples:**
 
 - Easy accepts the file defaults at each prompt, then `a` installs all available work.
-- Skip + `9-11` proceeds directly to upgrade/pin, final enforcement, and launcher setup.
+- Skip + `10-12` proceeds directly to upgrade/pin, final enforcement, and launcher setup.
 - `1 2 5` sets up Python, PyTorch, and ComfyUI core.
-- `6-7` clones custom nodes and installs their dependencies for an existing checkout.
-- `10` only re-enforces settings that are managed; values entered as `-` stay untouched.
-- `10,12` enforces the configured versions and then audits the result. For core installation, pinning, launcher setup, and the audit in one run, select `5,9-12`.
-- `12` runs the compatibility audit on an existing environment, including curated repairs and import tests.
+- `6` adds the MCP server to an existing setup. Select `6,13` to run the full compatibility audit as well.
+- `7-8` clones custom nodes and installs their dependencies for an existing checkout.
+- `11` only re-enforces settings that are managed; values entered as `-` stay untouched.
+- `11,13` enforces the configured versions and then audits the result. For core installation, pinning, launcher setup, and the audit in one run, select `5,10-13`.
+- `13` runs the compatibility audit on an existing environment, including curated repairs and import tests.
 - Selecting an unavailable dependent step prints its reason and removes it.
 
 When step 1 is omitted, package work requires the configured virtual environment to exist. Steps that operate on a checkout likewise require step 5 or an existing configured ComfyUI directory. These checks run before confirmation.
 
 ### Running ComfyUI
 
-After step 11, open a new terminal and enter the launch alias shown in the completion summary. With the example settings, the command is the same in Bash, Zsh, Fish, and PowerShell.
+After step 12, open a new terminal and enter the launch alias shown in the completion summary. With the example settings, the command is the same in Bash, Zsh, Fish, and PowerShell.
 
 ```text
 comfy1
@@ -367,7 +417,7 @@ The launch alias and standalone launchers pass `COMFYUI_LAUNCH_ARGS` followed by
 ### Activating Virtual Environment Only
 
 ```bash
-# Shared across all installations (Step 11)
+# Shared across all installations (Step 12)
 envact
 
 # Or manually
@@ -378,7 +428,7 @@ source /mnt/data/AI/comfy_env/bin/activate
 
 Edit [custom-nodes.txt](custom-nodes.txt). Put one HTTPS repository URL per line. Start a line with `#` to add a category heading or to skip a URL during cloning. Blank lines can separate groups. For example, `https://github.com/r-vage/ComfyUI_SmartLLM_Nova` and the same URL ending in `.git` select the same node.
 
-Step 6 clones missing repositories and respects Manager-disabled nodes. Removing a URL removes it from future clone runs. Step 7 processes requirements for active nodes on disk, including manually installed nodes.
+Step 7 clones missing repositories and respects Manager-disabled nodes. Removing a URL removes it from future clone runs. Step 8 processes requirements for active nodes on disk, including manually installed nodes.
 
 ## 🐛 Troubleshooting
 
@@ -407,7 +457,7 @@ If `bz2` or another Python standard-library module cannot import, install the op
 
 ### Custom Node Dependencies Conflict
 
-Run step 12 after installing custom-node dependencies or changing pins. It runs `uv pip check` before and after attempting curated repairs. Package choices in `[packages]` take precedence over suggested version changes. A clean final check prints `pip check is clean after curated repair`. If conflicts remain, look for `Remaining tolerated or irreconcilable dependency conflicts` in the log.
+Run step 13 after installing custom-node dependencies or changing pins. It runs `uv pip check` before and after attempting curated repairs. Package choices in `[packages]` take precedence over suggested version changes. A clean final check prints `pip check is clean after curated repair`. If conflicts remain, look for `Remaining tolerated or irreconcilable dependency conflicts` in the log.
 
 The import summary counts each distribution once, including the packages declaring conflicts and the dependencies they name. Each distinct import runs in a separate process with a 60-second timeout. `PASS` means the displayed import loaded, `FAIL` gives the error or timeout, and `SKIP` gives the reason a test could not run. For example, a report can contain both of these lines.
 
@@ -416,13 +466,13 @@ The package `inference` requires `numpy>=2.0.0,<2.3.0`, but `2.3.0` is installed
 PASS  inference 0.59.1 (from inference import get_model)
 ```
 
-Here, the import loaded with NumPy 2.3.0 and the installed version still falls outside the declared range. Unresolved conflicts and optional import failures appear as warnings. A failed core check for `bz2`, the managed PyTorch stack, or Kornia fails step 12.
+Here, the import loaded with NumPy 2.3.0 and the installed version still falls outside the declared range. Unresolved conflicts and optional import failures appear as warnings. A failed core check for `bz2`, the managed PyTorch stack, or Kornia fails step 13.
 
 ### Shell Aliases Not Working
 
 To refresh an existing alias after an upgrade, keep `DEFAULT_ALIAS` set to the name you already use. In `config`, set `DEFAULT_FRONTEND_VERSION` to the version you want (`1.59.6` for this release) and enable `INSTALL_COMFYUI_FRONTEND` and `PIN_FRONTEND_VERSION_IN_ALIAS`.
 
-Check that `BASE_PATH` and `DEFAULT_COMFYUI_VERSION` identify the intended checkout. Run the installer, choose **Skip** (`S`), select only **11**, and confirm.
+Check that `BASE_PATH` and `DEFAULT_COMFYUI_VERSION` identify the intended checkout. Run the installer, choose **Skip** (`S`), select only **12**, and confirm.
 
 Open a new terminal, or reload the profile in your current shell. To inspect the generated command, substitute your alias name for `comfy1` below.
 
@@ -431,7 +481,7 @@ Open a new terminal, or reload the profile in your current shell. To inspect the
 - **Fish** — Run `source ~/.config/fish/config.fish`, then `functions comfy1`.
 - **PowerShell** — Run `. $PROFILE.CurrentUserAllHosts`, then `(Get-Command comfy1 -CommandType Function).Definition`.
 
-With the example settings, the definition shows `comfyui-frontend-package==1.59.6` before `main.py`. Step 11 records the pin in the profile. The next launch of `comfy1` applies it to the shared environment.
+With the example settings, the definition shows `comfyui-frontend-package==1.59.6` before `main.py`. Step 12 records the pin in the profile. The next launch of `comfy1` applies it to the shared environment.
 
 ### Windows: Execution Policy Error
 
@@ -455,7 +505,7 @@ Native Windows SageAttention compilation is best effort: the [upstream build con
 ### Out of Disk Space
 
 The full installation requires 10-20GB. To reduce space:
-- Skip custom nodes (don't run step 6-7)
+- Skip custom nodes (don't run step 7-8)
 - Remove unused custom nodes manually from `custom_nodes/` directory
 - Use symlinks to store models on a different drive
 

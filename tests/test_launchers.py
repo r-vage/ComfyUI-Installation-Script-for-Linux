@@ -1,4 +1,4 @@
-"""Run step 11 in temporary shell profiles, then invoke the generated commands."""
+"""Run step 12 in temporary shell profiles, then invoke the generated commands."""
 
 import json
 import os
@@ -17,7 +17,7 @@ POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 
 
 class LauncherTests(unittest.TestCase):
-    def exercise_step_11(self, windows):
+    def exercise_launchers(self, windows):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             base = root / "AI's files"
@@ -106,7 +106,7 @@ class LauncherTests(unittest.TestCase):
 
             def generate(options):
                 config.write_text(options, encoding="utf-8")
-                result = subprocess.run(install, cwd=root, env=env, input="s\n11\ny\n",
+                result = subprocess.run(install, cwd=root, env=env, input="s\n12\ny\n",
                                         capture_output=True, text=True, errors="replace", timeout=30)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -150,8 +150,8 @@ class LauncherTests(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux") and shutil.which("bash"), "Linux Bash required")
     def test_bash(self):
-        self.exercise_step_11(False)
+        self.exercise_launchers(False)
 
     @unittest.skipUnless(POWERSHELL, "PowerShell required")
     def test_powershell(self):
-        self.exercise_step_11(True)
+        self.exercise_launchers(True)

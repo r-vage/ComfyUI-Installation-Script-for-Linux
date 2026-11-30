@@ -1,0 +1,13 @@
+# Optional client settings for step 6 on Linux and Windows. Use UTF-8 and KEY=value.
+# Choose all, a comma-separated list, or leave blank for just the settings in the run log.
+# Choices: claude-code, claude-desktop, cursor, codex, chatgpt-desktop, cline, vscode, vscode-editor, visual-studio.
+# codex and chatgpt-desktop share one file. cline works in VSCodium. visual-studio is Windows only.
+# For ChatGPT in a browser, follow the Secure MCP Tunnel instructions in the README.
+MCP_CLIENTS=all
+
+# This name appears in your app. Use a different name to register a second ComfyUI checkout.
+MCP_SERVER_NAME=comfy-mcp
+
+# ComfyUI's standard local address. Change the port to match your launcher,
+# or clear the value to let comfy-cli choose the local address.
+COMFY_LOCAL_URL=http://127.0.0.1:8188

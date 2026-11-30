@@ -31,6 +31,7 @@ catch {
 }
 $RunResult = "cancelled"
 $RunWarnings = $false
+$mcpSetupFailed = $false
 $CurrentStep = "configuration"
 $RunTemp = $null
 try {
@@ -40,7 +41,7 @@ $ConstraintFile = Join-Path $RunTemp "constraints.txt"
 $settingKeys = @(
     "BASE_PATH", "USER_MODELS_PATH", "USER_INPUT_PATH", "USER_OUTPUT_PATH", "USER_USERDATA_PATH", "USER_CUSTOM_NODES_PATH",
     "PYTHON_VERSION", "PYTORCH_VERSION", "PYTORCH_WHEEL_VARIANT", "DEFAULT_COMFYUI_VERSION", "DEFAULT_FRONTEND_VERSION",
-    "DEFAULT_ALIAS", "COMFYUI_LAUNCH_ARGS", "MANAGE_PYTHON", "MANAGE_PYTORCH", "INSTALL_NUNCHAKU",
+    "DEFAULT_ALIAS", "COMFYUI_LAUNCH_ARGS", "MANAGE_PYTHON", "MANAGE_PYTORCH", "INSTALL_NUNCHAKU", "INSTALL_COMFY_MCP",
     "INSTALL_COMFYUI_FRONTEND", "PIN_FRONTEND_VERSION_IN_ALIAS", "CREATE_LAUNCHER_FILES", "USE_CUSTOM_SHARED_PATHS",
     "SYMLINK_MODELS", "SYMLINK_INPUT", "SYMLINK_OUTPUT", "SYMLINK_USER", "SYMLINK_CUSTOM_NODES"
 )
@@ -85,6 +86,7 @@ foreach ($line in [IO.File]::ReadAllLines($SettingsFile)) {
     $settings["$section.$key"] = $value
 }
 if (-not $settings.ContainsKey("settings.CREATE_LAUNCHER_FILES")) { $settings["settings.CREATE_LAUNCHER_FILES"] = "true" }
+if (-not $settings.ContainsKey("settings.INSTALL_COMFY_MCP")) { $settings["settings.INSTALL_COMFY_MCP"] = "false" }
 foreach ($key in $settingKeys) {
     $value = if ($settings.ContainsKey("windows.$key")) { $settings["windows.$key"] } else { $settings["settings.$key"] }
     if (($key -eq "BASE_PATH" -or $key -like "USER_*_PATH") -and $value -match '^([''"])(.*)\1$') {
@@ -1040,10 +1042,12 @@ if ($Manage.Frontend -and $INSTALL_COMFYUI_FRONTEND) {
     $uvPolicyArgs += @("--overrides", $frontendFile)
 } else { $packageExcludes += "comfyui-frontend-package" }
 if (-not $Manage.Torch) { $packageExcludes += @("torch", "torchvision", "torchaudio") }
+$uvPolicyArgs += @(Get-UvFileOptions "--excludes" $env:UV_EXCLUDE)
+$mcpPolicyArgs = @($uvPolicyArgs)
 if ($packageExcludes.Count) {
     $excludeFile = Join-Path $RunTemp "excludes.txt"
     [IO.File]::WriteAllLines($excludeFile, [string[]]$packageExcludes)
-    $uvPolicyArgs += @(Get-UvFileOptions "--excludes" $env:UV_EXCLUDE)
+    $mcpPolicyArgs += @("--preserve-file", $excludeFile)
     $uvPolicyArgs += @("--excludes", $excludeFile)
 }
 
@@ -1053,6 +1057,21 @@ function Invoke-LoggedCommand {
     $nativeCommand = Get-Command $Program -CommandType Application -ErrorAction Stop | Select-Object -First 1
     $ErrorActionPreference = "Continue"
     & $nativeCommand.Source @args 2>&1 | ForEach-Object { Write-Host "$_" }
+}
+
+function Invoke-LoggedInstallerSupport {
+    # Python writes to a pipe. Both ends must agree on its encoding before
+    # PowerShell forwards the text to the host and the installer transcript.
+    $previousEncoding = [Console]::OutputEncoding
+    $previousPythonEncoding = $env:PYTHONIOENCODING
+    try {
+        [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+        $env:PYTHONIOENCODING = "utf-8"
+        Invoke-LoggedCommand "$VENV_PATH\Scripts\python.exe" $Support @args
+    } finally {
+        $env:PYTHONIOENCODING = $previousPythonEncoding
+        [Console]::OutputEncoding = $previousEncoding
+    }
 }
 
 function Install-Packages { Invoke-LoggedCommand uv pip install @uvPolicyArgs @args }
@@ -1136,7 +1155,7 @@ function Save-InstallerDefaults {
     if ($CONFIG_MODE -eq "skip") { return }
     if ((Read-Host "Save successful choices in config? (y/N)") -notmatch '^[Yy]$') { return }
     $updates = @{}
-    if (($Steps[2] -or $Steps[10]) -and $Manage.Torch) { $updates.PYTORCH_WHEEL_VARIANT = $PYTORCH_WHEEL_VARIANT }
+    if (($Steps[2] -or $Steps[11]) -and $Manage.Torch) { $updates.PYTORCH_WHEEL_VARIANT = $PYTORCH_WHEEL_VARIANT }
     if ($Steps[5]) {
         if ($Manage.Comfy) { $updates.DEFAULT_COMFYUI_VERSION = $INPUT_COMFYUI_VERSION }
         foreach ($pair in @(@("Models","MODELS"), @("Input","INPUT"), @("Output","OUTPUT"), @("User","USER"), @("Nodes","CUSTOM_NODES"))) {
@@ -1144,12 +1163,12 @@ function Save-InstallerDefaults {
             if ($Manage[$pair[0]]) { $updates[$key] = Get-Variable $key -ValueOnly }
         }
     }
-    if (($Steps[2] -or $Steps[4] -or $Steps[5] -or $Steps[7] -or $Steps[9] -or $Steps[10]) -and $Manage.Frontend) {
+    if (($Steps[2] -or $Steps[4] -or $Steps[5] -or $Steps[8] -or $Steps[10] -or $Steps[11]) -and $Manage.Frontend) {
         $updates.INSTALL_COMFYUI_FRONTEND = $INSTALL_COMFYUI_FRONTEND
         if ($INSTALL_COMFYUI_FRONTEND) { $updates.DEFAULT_FRONTEND_VERSION = $COMFYUI_FRONTEND_VERSION }
     }
     if ($Steps[3] -and $Manage.Nunchaku) { $updates.INSTALL_NUNCHAKU = $INSTALL_NUNCHAKU }
-    if ($Steps[11] -and $Manage.Launcher) {
+    if ($Steps[12] -and $Manage.Launcher) {
         $updates.DEFAULT_ALIAS = $COMFYUI_ALIAS
         $updates.COMFYUI_LAUNCH_ARGS = $COMFYUI_LAUNCH_ARGS
         if ($Manage.Frontend -and $INSTALL_COMFYUI_FRONTEND) { $updates.PIN_FRONTEND_VERSION_IN_ALIAS = $PIN_FRONTEND_VERSION_IN_ALIAS }
@@ -1170,45 +1189,47 @@ function Save-InstallerDefaults {
 
 # Step Selection
 # ============================================
-Write-Host "Select installation steps (numbers, ranges, or 'a' for all - e.g., 6-10 or 1 5 6-8 or 5,11):"
+Write-Host "Select installation steps (numbers, ranges, or 'a' for all - e.g., 7-11 or 1 5 7-9 or 5,12):"
 Write-Host ""
 Write-Host "   1) Python environment (pyenv-win + venv)"
 Write-Host "   2) PyTorch and base dependencies"
 Write-Host "   3) Nunchaku acceleration library"
 Write-Host "   4) Face recognition libraries"
 Write-Host "   5) ComfyUI core"
-Write-Host "   6) Clone custom nodes"
-Write-Host "   7) Install custom node dependencies"
-Write-Host "   8) Performance libraries (llama-cpp, sageattention)"
-Write-Host "   9) Upgrade and pin package versions"
-Write-Host "  10) Enforce final package versions"
-Write-Host "  11) Configure PowerShell aliases ($COMFYUI_ALIAS, envact)"
-Write-Host "  12) Compatibility audit and curated repair"
+Write-Host "   6) Install local ComfyUI MCP server (included in 'a': $INSTALL_COMFY_MCP)"
+Write-Host "   7) Clone custom nodes"
+Write-Host "   8) Install custom node dependencies"
+Write-Host "   9) Performance libraries (llama-cpp, sageattention)"
+Write-Host "  10) Upgrade and pin package versions"
+Write-Host "  11) Enforce final package versions"
+Write-Host "  12) Configure PowerShell aliases ($COMFYUI_ALIAS, envact)"
+Write-Host "  13) Compatibility audit and curated repair"
 Write-Host ""
 Write-Host "Unavailable steps:"
 if (-not $Manage.Python) { Write-Host "   1) Python version is preserved" }
 if (-not $Manage.Torch) { Write-Host "   2) PyTorch stack is preserved" }
 if (-not $NUNCHAKU_AVAILABLE) { Write-Host "   3) $NUNCHAKU_UNAVAILABLE_REASON" }
 if (-not $Manage.Comfy) { Write-Host "   5) ComfyUI checkout is preserved" }
-if (-not $Manage.Launcher) { Write-Host "  11) Launchers are preserved" }
+if (-not $Manage.Launcher) { Write-Host "  12) Launchers are preserved" }
 Write-Host ""
 Write-Host "   a) All steps (default)"
 Write-Host ""
 $STEP_SELECTION = Read-Host "Your selection [a]"
 if ([string]::IsNullOrWhiteSpace($STEP_SELECTION)) { $STEP_SELECTION = "a" }
-# Normalize commas to spaces so "5,11" and "5 11" both work
+# Normalize commas to spaces so "5,12" and "5 12" both work
 $STEP_SELECTION = $STEP_SELECTION -replace ',', ' '
 
 # Initialize step flags
 $Steps = @{}
-for ($i = 1; $i -le 12; $i++) { $Steps[$i] = $false }
+for ($i = 1; $i -le 13; $i++) { $Steps[$i] = $false }
 
 if ($STEP_SELECTION -eq "a") {
-    for ($i = 1; $i -le 12; $i++) { $Steps[$i] = $true }
+    for ($i = 1; $i -le 13; $i++) { $Steps[$i] = $true }
     if (-not $INSTALL_NUNCHAKU) { $Steps[3] = $false }
+    $Steps[6] = $INSTALL_COMFY_MCP
 }
 else {
-    # Expand ranges (e.g., "6-10" -> 6,7,8,9,10) and individual numbers
+    # Expand ranges (e.g., "7-11" -> 6,7,8,9,10) and individual numbers
     $expanded = @()
     foreach ($token in ($STEP_SELECTION -split '\s+')) {
         if ($token -match '^(\d+)-(\d+)$') {
@@ -1223,7 +1244,7 @@ else {
 
     foreach ($num in $expanded) {
         $n = 0
-        if ([int]::TryParse("$num", [ref]$n) -and $n -ge 1 -and $n -le 12) {
+        if ([int]::TryParse("$num", [ref]$n) -and $n -ge 1 -and $n -le 13) {
             $Steps[$n] = $true
         }
         else {
@@ -1242,10 +1263,10 @@ if (-not $Manage.Python) { Disable-Step 1 "Python version is preserved" }
 if (-not $Manage.Torch) { Disable-Step 2 "the installed PyTorch stack is preserved" }
 if (-not $NUNCHAKU_AVAILABLE) { Disable-Step 3 $NUNCHAKU_UNAVAILABLE_REASON }
 if (-not $Manage.Comfy) { Disable-Step 5 "ComfyUI checkout management is preserved" }
-if (-not $Manage.Launcher) { Disable-Step 11 "launcher alias, arguments, or pinning are preserved" }
+if (-not $Manage.Launcher) { Disable-Step 12 "launcher alias, arguments, or pinning are preserved" }
 
 $nodeUrls = @()
-if ($Steps[6]) {
+if ($Steps[7]) {
     $destinations = @{}
     $lineNumber = 0
     foreach ($line in [IO.File]::ReadAllLines($NodeList)) {
@@ -1270,7 +1291,7 @@ if (($Steps.Values | Where-Object { $_ }).Count -eq 0) {
     throw "No available steps remain after applying the configuration."
 }
 
-$needsVenvSteps = @(2..12)
+$needsVenvSteps = @(2..13)
 $needsVenv = @($needsVenvSteps | Where-Object { $Steps[$_] }).Count -gt 0
 $activateScriptForCheck = Join-Path $VENV_PATH "Scripts\Activate.ps1"
 if ($needsVenv -and -not $Steps[1] -and -not (Test-Path -LiteralPath $activateScriptForCheck) -and
@@ -1278,7 +1299,7 @@ if ($needsVenv -and -not $Steps[1] -and -not (Test-Path -LiteralPath $activateSc
     throw "Selected steps require an existing virtual environment at $VENV_PATH because step 1 was omitted."
 }
 
-$needsComfy = @((6, 7, 8, 11) | Where-Object { $Steps[$_] }).Count -gt 0
+$needsComfy = @((7, 8, 9, 12) | Where-Object { $Steps[$_] }).Count -gt 0
 $COMFYUI_DIR = Join-Path $COMFYUI_PARENT_DIR $COMFYUI_DIR_NAME
 if ($needsComfy -and -not $Steps[5] -and -not (Test-Path -LiteralPath $COMFYUI_DIR) -and
     $env:COMFY_INSTALLER_TEST_COMFYUI_PRESENT -ne "1") {
@@ -1294,15 +1315,16 @@ $stepNames = @{
     3 = "Nunchaku"
     4 = "Face recognition libraries"
     5 = "ComfyUI core"
-    6 = "Clone custom nodes"
-    7 = "Custom node dependencies"
-    8 = "Performance libraries"
-    9 = "Upgrade/pin packages"
-    10 = "Enforce final versions"
-    11 = "Configure PowerShell aliases"
-    12 = "Compatibility audit and curated repair"
+    6 = "Local ComfyUI MCP server"
+    7 = "Clone custom nodes"
+    8 = "Custom node dependencies"
+    9 = "Performance libraries"
+    10 = "Upgrade/pin packages"
+    11 = "Enforce final versions"
+    12 = "Configure PowerShell aliases"
+    13 = "Compatibility audit and curated repair"
 }
-foreach ($i in 1..12) {
+foreach ($i in 1..13) {
     if ($Steps[$i]) {
         Write-Host "  [x] $($stepNames[$i])" -ForegroundColor Green
     }
@@ -1338,12 +1360,12 @@ if ((Test-Path -LiteralPath $VENV_PATH) -and (Test-Path -LiteralPath $ACTIVATE_S
 }
 
 # ============================================================================
-# [1/12] Python Environment Setup
+# [1/13] Python Environment Setup
 # ============================================================================
 if ($Steps[1]) {
     $CurrentStep = "step 1"
 
-    Write-Header "[1/12] Setting up Python Environment"
+    Write-Header "[1/13] Setting up Python Environment"
 
     # Check if pyenv-win is installed
     $pyenvInstalled = Test-CommandExists "pyenv"
@@ -1499,7 +1521,7 @@ function Get-InstalledDistributionVersion {
     return ($result | Select-Object -First 1).Trim()
 }
 
-$metadataRequired = @((2, 3, 4, 5, 7, 8, 9, 10, 12) | Where-Object { $Steps[$_] }).Count -gt 0
+$metadataRequired = @((2, 3, 4, 5, 6, 8, 9, 10, 11, 13) | Where-Object { $Steps[$_] }).Count -gt 0
 if ($metadataRequired) {
     $script:PYTHON_WHEEL_TAG = (python -c "import sys; print(f'cp{sys.version_info.major}{sys.version_info.minor}')").Trim()
     if ($LASTEXITCODE -ne 0) { throw "Could not inspect the active Python wheel tag." }
@@ -1551,12 +1573,12 @@ if ($metadataRequired) {
     "torchaudio==$TORCHAUDIO_FULL_VERSION"
 ))
 
-# [2/12] Install PyTorch
+# [2/13] Install PyTorch
 # ============================================================================
 if ($Steps[2]) {
     $CurrentStep = "step 2"
 
-    Write-Header "[2/12] Installing PyTorch and Base Dependencies"
+    Write-Header "[2/13] Installing PyTorch and Base Dependencies"
 
     Write-Step "Installing PyTorch ${PYTORCH_FULL_VERSION}..."
     Install-ManagedPyTorchStack
@@ -1572,11 +1594,11 @@ if ($Steps[2]) {
 }
 
 # ============================================================================
-# [3/12] Install Nunchaku
+# [3/13] Install Nunchaku
 # ============================================================================
 if ($Steps[3]) {
     $CurrentStep = "step 3"
-    Write-Header "[3/12] Installing Nunchaku Acceleration Library"
+    Write-Header "[3/13] Installing Nunchaku Acceleration Library"
 
     $PYTHON_WHEEL_TAG = (python -c "import sys; print(f'cp{sys.version_info.major}{sys.version_info.minor}')").Trim()
     if ($LASTEXITCODE -ne 0) { throw "Could not inspect the active Python wheel tag." }
@@ -1599,12 +1621,12 @@ if ($Steps[3]) {
 }
 
 # ============================================================================
-# [4/12] Install Face Recognition and Runtime Libraries
+# [4/13] Install Face Recognition and Runtime Libraries
 # ============================================================================
 if ($Steps[4]) {
     $CurrentStep = "step 4"
 
-    Write-Header "[4/12] Installing Face Recognition and Runtime Libraries"
+    Write-Header "[4/13] Installing Face Recognition and Runtime Libraries"
 
 
     Write-Step "Installing face recognition and runtime libraries..."
@@ -1642,12 +1664,12 @@ if ($Steps[4]) {
 }
 
 # ============================================================================
-# [5/12] Install ComfyUI
+# [5/13] Install ComfyUI
 # ============================================================================
 if ($Steps[5]) {
     $CurrentStep = "step 5"
 
-    Write-Header "[5/12] Installing ComfyUI Core"
+    Write-Header "[5/13] Installing ComfyUI Core"
 
     $COMFYUI_DIR = Join-Path $COMFYUI_PARENT_DIR $COMFYUI_DIR_NAME
 
@@ -1742,12 +1764,28 @@ if ($Steps[5] -and $Manage.User) { Set-ComfyDirectorySharing -Name "User Data" -
 if ($Steps[5] -and $Manage.Nodes) { Set-ComfyDirectorySharing -Name "Custom Nodes" -LocalPath (Join-Path $COMFYUI_DIR "custom_nodes") -SharedPath $USER_CUSTOM_NODES_PATH -Enabled $SYMLINK_CUSTOM_NODES -NewInstall $COMFYUI_WAS_CLONED }
 
 # ============================================================================
-# [6/12] Clone Custom Nodes
+# [6/13] Local ComfyUI MCP server
 # ============================================================================
 if ($Steps[6]) {
     $CurrentStep = "step 6"
+    Write-Header "[6/13] Installing local ComfyUI MCP server"
+    $mcpSettings = Join-Path $PSScriptRoot "mcp-config"
+    $checkoutPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($COMFYUI_DIR)
+    Invoke-LoggedInstallerSupport install-comfy-mcp $checkoutPath $mcpSettings $RunLog @mcpPolicyArgs
+    if ($LASTEXITCODE -ne 0) {
+        if (-not $Steps[13]) { throw "Local ComfyUI MCP server installation failed." }
+        $mcpSetupFailed = $true
+        Write-Warn "MCP setup failed. The selected steps will continue through the audit and the run will exit with an error."
+    }
+}
 
-    Write-Header "[6/12] Cloning Custom Nodes"
+# ============================================================================
+# [7/13] Clone Custom Nodes
+# ============================================================================
+if ($Steps[7]) {
+    $CurrentStep = "step 7"
+
+    Write-Header "[7/13] Cloning Custom Nodes"
 
     $COMFYUI_DIR = Join-Path $COMFYUI_PARENT_DIR $COMFYUI_DIR_NAME
     $CUSTOM_NODES_DIR = Join-Path $COMFYUI_DIR "custom_nodes"
@@ -1763,12 +1801,12 @@ if ($Steps[6]) {
 }
 
 # ============================================================================
-# [7/12] Install Custom Node Dependencies
+# [8/13] Install Custom Node Dependencies
 # ============================================================================
-if ($Steps[7]) {
-    $CurrentStep = "step 7"
+if ($Steps[8]) {
+    $CurrentStep = "step 8"
 
-    Write-Header "[7/12] Installing Custom Node Dependencies"
+    Write-Header "[8/13] Installing Custom Node Dependencies"
 
     $COMFYUI_DIR = Join-Path $COMFYUI_PARENT_DIR $COMFYUI_DIR_NAME
     $CUSTOM_NODES_DIR = Join-Path $COMFYUI_DIR "custom_nodes"
@@ -1807,12 +1845,12 @@ if ($Steps[7]) {
 }
 
 # ============================================================================
-# [8/12] Install Performance Libraries
+# [9/13] Install Performance Libraries
 # ============================================================================
-if ($Steps[8]) {
-    $CurrentStep = "step 8"
+if ($Steps[9]) {
+    $CurrentStep = "step 9"
 
-    Write-Header "[8/12] Installing Performance Libraries"
+    Write-Header "[9/13] Installing Performance Libraries"
 
 
     # Install llama-cpp-python
@@ -1845,11 +1883,11 @@ if ($Steps[8]) {
 }
 
 # ============================================================================
-# [9/12] Upgrade & Pin Package Versions
+# [10/13] Upgrade & Pin Package Versions
 # ============================================================================
-if ($Steps[9]) {
-    $CurrentStep = "step 9"
-    Write-Header "[9/12] Upgrading & Pinning Package Versions"
+if ($Steps[10]) {
+    $CurrentStep = "step 10"
+    Write-Header "[10/13] Upgrading & Pinning Package Versions"
 
     $upgradeArgs = @()
     foreach ($name in $packageNames.Keys) {
@@ -1864,11 +1902,11 @@ if ($Steps[9]) {
 }
 
 # ============================================================================
-# [10/12] Enforce Configured Package Versions
+# [11/13] Enforce Configured Package Versions
 # ============================================================================
-if ($Steps[10]) {
-    $CurrentStep = "step 10"
-    Write-Header "[10/12] Enforcing Configured Package Versions"
+if ($Steps[11]) {
+    $CurrentStep = "step 11"
+    Write-Header "[11/13] Enforcing Configured Package Versions"
 
     if ($Manage.Torch) {
         Install-ManagedPyTorchStack
@@ -1880,12 +1918,12 @@ if ($Steps[10]) {
 }
 
 # ============================================================================
-# [11/12] Create Launcher Scripts and PowerShell Aliases
+# [12/13] Create Launcher Scripts and PowerShell Aliases
 # ============================================================================
-if ($Steps[11]) {
-    $CurrentStep = "step 11"
+if ($Steps[12]) {
+    $CurrentStep = "step 12"
 
-    Write-Header "[11/12] Configuring PowerShell Aliases"
+    Write-Header "[12/13] Configuring PowerShell Aliases"
 
     $COMFYUI_DIR = Join-Path $COMFYUI_PARENT_DIR $COMFYUI_DIR_NAME
 
@@ -2036,11 +2074,11 @@ function envact {
 }
 
 # ============================================================================
-# [12/12] Compatibility Audit and Curated Repair
+# [13/13] Compatibility Audit and Curated Repair
 # ============================================================================
-if ($Steps[12]) {
-    $CurrentStep = "step 12"
-    Write-Header "[12/12] Compatibility Audit and Curated Repair"
+if ($Steps[13]) {
+    $CurrentStep = "step 13"
+    Write-Header "[13/13] Compatibility Audit and Curated Repair"
 
     function Get-DependencyAudit {
         $command = Get-Command uv -CommandType Application -ErrorAction Stop | Select-Object -First 1
@@ -2186,14 +2224,25 @@ if ($Steps[12]) {
         Write-Host "   No broad resolver was run; working custom-node ecosystems were left in place."
         $report = Join-Path $RunTemp "pip-after.txt"
         [IO.File]::WriteAllLines($report, [string[]]$pipAfter)
-        Invoke-LoggedCommand "$VENV_PATH\Scripts\python.exe" $Support check-conflict-imports $report
+        Invoke-LoggedInstallerSupport check-conflict-imports $report
         if ($LASTEXITCODE -ne 0) { Write-Warn "One or more conflict imports failed or could not be checked." }
     }
 
     & "$VENV_PATH\Scripts\python.exe" $Support verify @managedPins
-    if ($LASTEXITCODE -ne 0) { Write-Warn "Installed packages differ from config. Step 10 enforces the listed packages." }
+    if ($LASTEXITCODE -ne 0) { Write-Warn "Installed packages differ from config. Step 11 enforces the listed packages." }
+    $mcpAuditArgs = @()
+    if ($Steps[6]) { $mcpAuditArgs += "--required" }
+    Invoke-LoggedInstallerSupport check-comfy-mcp @mcpAuditArgs
+    if ($LASTEXITCODE -ne 0) {
+        if ($Steps[6] -and -not $mcpSetupFailed) { throw "The requested MCP server failed its final audit." }
+        Write-Warn "Local ComfyUI MCP checks failed. See the version and import results above."
+    }
     if ($coreImportFailure) {
         throw "Compatibility audit failed because a ComfyUI core runtime import is broken."
+    }
+    if ($mcpSetupFailed) {
+        $CurrentStep = "step 6"
+        throw "Compatibility audit completed. The requested MCP setup failed in step 6."
     }
     Write-Success "Compatibility audit completed; optional unresolved conflicts are listed above"
 }
@@ -2217,7 +2266,7 @@ Write-Host "  NumPy: $summaryNumpyVersion"
 Write-Host "  Transformers: $summaryTransformersVersion"
 Write-Host ""
 Write-Host "Environment: $VENV_PATH"
-$comfyContextSelected = @((5, 6, 7, 8, 11) | Where-Object { $Steps[$_] }).Count -gt 0
+$comfyContextSelected = @((5, 7, 8, 9, 12) | Where-Object { $Steps[$_] }).Count -gt 0
 if ($comfyContextSelected) {
     Write-Host "ComfyUI Location: $COMFYUI_DIR"
 Write-Host "Directory Storage:"

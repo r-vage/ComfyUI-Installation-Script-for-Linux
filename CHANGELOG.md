@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.15.0] - 2026-11-30
+
+### Added
+
+- Step 6 installs the optional local ComfyUI MCP server in `comfy_env` on Linux and Windows. It reuses compatible packages, respects pins and preserved packages, and checks imports, executable versions, the selected checkout and a local stdio handshake before writing client settings. Select `6` directly or enable `INSTALL_COMFY_MCP` for all-step runs.
+- The optional `mcp-config` file selects AI clients, a server name, and a local ComfyUI address. It defaults to `http://127.0.0.1:8188`. Step 6 writes the selected JSON or TOML examples beside the run log. The README covers Claude Code and Desktop, Cursor, Codex and ChatGPT desktop, Cline in VSCodium, VS Code, Visual Studio, and the hosted ChatGPT connection.
+- The compatibility audit checks the installed MCP server, its CLI, the MCP SDK, Pydantic, and AnyIO in the shared environment. Selecting `6,13` runs the audit after an MCP setup failure and returns a failing exit status. Windows records Unicode paths in the MCP transcript. The guide includes an unattended image-generation example using an API workflow export.
+
+### Changed
+
+- Former steps 6–12 are now 7–13. Configure launchers with step 12 and run the compatibility audit with step 13.
+- The supplied package list leaves Pydantic unpinned. A Pydantic range a user adds to `config` applies to MCP installation along with the other package constraints.
+
 ## [0.14.1] - 2026-11-29
 
 ### Added

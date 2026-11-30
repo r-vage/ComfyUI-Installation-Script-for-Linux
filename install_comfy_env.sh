@@ -20,6 +20,7 @@ exec > >(tee -a -- "$RUN_LOG") 2>&1
 LOG_PID=$!
 RUN_WARNINGS=false
 RUN_CANCELLED=false
+MCP_SETUP_FAILED=false
 CURRENT_STEP=configuration
 RUN_TMP=""
 
@@ -61,7 +62,7 @@ config_error() { echo "$SETTINGS_FILE${line_number:+:$line_number}: $*" >&2; exi
 setting_keys=(BASE_PATH USER_MODELS_PATH USER_INPUT_PATH USER_OUTPUT_PATH USER_USERDATA_PATH USER_CUSTOM_NODES_PATH
     PYTHON_VERSION PYTORCH_VERSION PYTORCH_WHEEL_VARIANT DEFAULT_COMFYUI_VERSION DEFAULT_FRONTEND_VERSION
     DEFAULT_ALIAS COMFYUI_LAUNCH_ARGS MANAGE_PYTHON MANAGE_PYTORCH INSTALL_MATCHING_CUDA_TOOLKIT INSTALL_NUNCHAKU
-    INSTALL_COMFYUI_FRONTEND PIN_FRONTEND_VERSION_IN_ALIAS CREATE_LAUNCHER_FILES USE_CUSTOM_SHARED_PATHS SYMLINK_MODELS SYMLINK_INPUT
+    INSTALL_COMFY_MCP INSTALL_COMFYUI_FRONTEND PIN_FRONTEND_VERSION_IN_ALIAS CREATE_LAUNCHER_FILES USE_CUSTOM_SHARED_PATHS SYMLINK_MODELS SYMLINK_INPUT
     SYMLINK_OUTPUT SYMLINK_USER SYMLINK_CUSTOM_NODES)
 declare -A settings setting_lines package_names
 PACKAGE_PINS=()
@@ -104,6 +105,7 @@ while IFS= read -r line || [[ -n "$line" ]]; do
 done < "$SETTINGS_FILE"
 # Config files from 0.14.0 created launchers by default.
 : "${settings[settings.CREATE_LAUNCHER_FILES]=true}"
+: "${settings[settings.INSTALL_COMFY_MCP]=false}"
 for key in "${setting_keys[@]}"; do
     value="${settings[linux.$key]-${settings[settings.$key]-}}"
     line_number="${setting_lines[linux.$key]-${setting_lines[settings.$key]-}}"
@@ -489,9 +491,11 @@ else
     PACKAGE_EXCLUDES+=(comfyui-frontend-package)
 fi
 $MANAGE_PYTORCH || PACKAGE_EXCLUDES+=(torch torchvision torchaudio)
+append_uv_files --excludes "${UV_EXCLUDE-}"
+MCP_POLICY_ARGS=("${UV_POLICY_ARGS[@]}")
 if (( ${#PACKAGE_EXCLUDES[@]} )); then
     printf '%s\n' "${PACKAGE_EXCLUDES[@]}" > "$RUN_TMP/excludes.txt"
-    append_uv_files --excludes "${UV_EXCLUDE-}"
+    MCP_POLICY_ARGS+=(--preserve-file "$RUN_TMP/excludes.txt")
     UV_POLICY_ARGS+=(--excludes "$RUN_TMP/excludes.txt")
 fi
 install_packages() { uv pip install "${UV_POLICY_ARGS[@]}" "$@"; }
@@ -864,7 +868,7 @@ offer_save_defaults() {
     local updates=()
     read -r -p "Save successful choices in config? (y/N) " answer || return 0
     [[ "$answer" =~ ^[Yy]$ ]] || return 0
-    if { $STEP_2 || $STEP_10; } && $MANAGE_PYTORCH; then updates+=("PYTORCH_WHEEL_VARIANT=$PYTORCH_WHEEL_VARIANT"); fi
+    if { $STEP_2 || $STEP_11; } && $MANAGE_PYTORCH; then updates+=("PYTORCH_WHEEL_VARIANT=$PYTORCH_WHEEL_VARIANT"); fi
     if $STEP_5 && $MANAGE_COMFYUI; then updates+=("DEFAULT_COMFYUI_VERSION=$INPUT_COMFYUI_VERSION"); fi
     if $STEP_5; then
         for key in MODELS INPUT OUTPUT USER CUSTOM_NODES; do
@@ -873,13 +877,13 @@ offer_save_defaults() {
             ${!manage_var} && updates+=("$key=${!key}")
         done
     fi
-    if { $STEP_2 || $STEP_4 || $STEP_5 || $STEP_7 || $STEP_9 || $STEP_10; } && $MANAGE_FRONTEND; then
+    if { $STEP_2 || $STEP_4 || $STEP_5 || $STEP_8 || $STEP_10 || $STEP_11; } && $MANAGE_FRONTEND; then
         updates+=("INSTALL_COMFYUI_FRONTEND=$INSTALL_COMFYUI_FRONTEND")
         $INSTALL_COMFYUI_FRONTEND && updates+=("DEFAULT_FRONTEND_VERSION=$COMFYUI_FRONTEND_VERSION")
     fi
     if $STEP_3 && $MANAGE_NUNCHAKU; then updates+=("INSTALL_NUNCHAKU=$INSTALL_NUNCHAKU"); fi
-    if $STEP_8 && [[ "$CUDA_TOOLKIT_POLICY" != preserve ]]; then updates+=("INSTALL_MATCHING_CUDA_TOOLKIT=$INSTALL_MATCHING_CUDA_TOOLKIT"); fi
-    if $STEP_11 && $MANAGE_LAUNCHER; then
+    if $STEP_9 && [[ "$CUDA_TOOLKIT_POLICY" != preserve ]]; then updates+=("INSTALL_MATCHING_CUDA_TOOLKIT=$INSTALL_MATCHING_CUDA_TOOLKIT"); fi
+    if $STEP_12 && $MANAGE_LAUNCHER; then
         updates+=("DEFAULT_ALIAS=$COMFYUI_ALIAS" "COMFYUI_LAUNCH_ARGS=$COMFYUI_LAUNCH_ARGS")
         if $MANAGE_FRONTEND && $INSTALL_COMFYUI_FRONTEND; then updates+=("PIN_FRONTEND_VERSION_IN_ALIAS=$PIN_FRONTEND_VERSION_IN_ALIAS"); fi
     fi
@@ -888,27 +892,28 @@ offer_save_defaults() {
     "$python_cmd" "$SUPPORT" save "$SETTINGS_FILE" linux "${updates[@]}" || warn "Could not save choices to $SETTINGS_FILE"
 }
 
-echo "Select installation steps (numbers, ranges, or 'a' for all — e.g., 6-10 or 1 5 6-8 or 5,11):"
+echo "Select installation steps (numbers, ranges, or 'a' for all — e.g., 7-11 or 1 5 7-9 or 5,12):"
 echo ""
 echo "  1) Python environment (pyenv + venv)"
 echo "  2) PyTorch and base dependencies"
 echo "  3) Nunchaku acceleration library"
 echo "  4) Face recognition libraries"
 echo "  5) ComfyUI core"
-echo "  6) Clone custom nodes"
-echo "  7) Install custom node dependencies"
-echo "  8) Performance libraries (llama-cpp, flash-attn, sageattention)"
-echo "  9) Upgrade and pin package versions"
-echo " 10) Enforce final package versions"
-echo " 11) Configure shell aliases ($COMFYUI_ALIAS, $ENVACT_ALIAS)"
-echo " 12) Compatibility audit and curated repair"
+echo "  6) Install local ComfyUI MCP server (included in 'a': $INSTALL_COMFY_MCP)"
+echo "  7) Clone custom nodes"
+echo "  8) Install custom node dependencies"
+echo "  9) Performance libraries (llama-cpp, flash-attn, sageattention)"
+echo " 10) Upgrade and pin package versions"
+echo " 11) Enforce final package versions"
+echo " 12) Configure shell aliases ($COMFYUI_ALIAS, $ENVACT_ALIAS)"
+echo " 13) Compatibility audit and curated repair"
 echo ""
 echo "Unavailable steps:"
 $MANAGE_PYTHON || echo "  1) Python version is preserved"
 $MANAGE_PYTORCH || echo "  2) PyTorch stack is preserved"
 $NUNCHAKU_AVAILABLE || echo "  3) $NUNCHAKU_UNAVAILABLE_REASON"
 $MANAGE_COMFYUI || echo "  5) ComfyUI checkout is preserved"
-$MANAGE_LAUNCHER || echo " 11) Launchers are preserved"
+$MANAGE_LAUNCHER || echo " 12) Launchers are preserved"
 echo ""
 echo "  a) All steps (default)"
 echo ""
@@ -928,8 +933,9 @@ STEP_9=false
 STEP_10=false
 STEP_11=false
 STEP_12=false
+STEP_13=false
 
-# Normalize commas to spaces so "5,11" and "5 11" both work
+# Normalize commas to spaces so "5,12" and "5 12" both work
 STEP_SELECTION=$(echo "$STEP_SELECTION" | tr ',' ' ')
 
 # Parse selection
@@ -939,15 +945,16 @@ if [[ "$STEP_SELECTION" == "a" ]]; then
     STEP_3=$INSTALL_NUNCHAKU  # Only install Nunchaku if enabled (NVIDIA GPU required)
     STEP_4=true
     STEP_5=true
-    STEP_6=true
+    STEP_6=$INSTALL_COMFY_MCP
     STEP_7=true
     STEP_8=true
     STEP_9=true
     STEP_10=true
     STEP_11=true
     STEP_12=true
+    STEP_13=true
 else
-    # Expand ranges (e.g., "6-10" → "6 7 8 9 10") and individual numbers
+    # Expand ranges (e.g., "7-11" → "7 8 9 10 11") and individual numbers
     EXPANDED=""
     for token in $STEP_SELECTION; do
         if [[ "$token" =~ ^([0-9]+)-([0-9]+)$ ]]; then
@@ -975,6 +982,7 @@ else
             10) STEP_10=true ;;
             11) STEP_11=true ;;
             12) STEP_12=true ;;
+            13) STEP_13=true ;;
             *) echo "Unknown option: $num" ;;
         esac
     done
@@ -994,14 +1002,14 @@ $MANAGE_PYTHON || disable_step STEP_1 "Python version is preserved"
 $MANAGE_PYTORCH || disable_step STEP_2 "the installed PyTorch stack is preserved"
 $NUNCHAKU_AVAILABLE || disable_step STEP_3 "$NUNCHAKU_UNAVAILABLE_REASON"
 $MANAGE_COMFYUI || disable_step STEP_5 "ComfyUI checkout management is preserved"
-$MANAGE_LAUNCHER || disable_step STEP_11 "launcher alias, arguments, or pinning are preserved"
+$MANAGE_LAUNCHER || disable_step STEP_12 "launcher alias, arguments, or pinning are preserved"
 
 ANY_SELECTED=false
-for step_var in STEP_{1..12}; do
+for step_var in STEP_{1..13}; do
     ${!step_var} && ANY_SELECTED=true
 done
 NODE_URLS=()
-if $STEP_6; then
+if $STEP_7; then
     declare -A node_destinations
     line_number=0
     while IFS= read -r line || [[ -n "$line" ]]; do
@@ -1027,7 +1035,7 @@ if ! $ANY_SELECTED; then
 fi
 
 NEEDS_VENV=false
-for step_var in STEP_{2..12}; do
+for step_var in STEP_{2..13}; do
     ${!step_var} && NEEDS_VENV=true
 done
 if $NEEDS_VENV && ! $STEP_1 && [ ! -f "$VENV_PATH/bin/activate" ] && [ "${COMFY_INSTALLER_TEST_VENV_PRESENT:-0}" != "1" ]; then
@@ -1036,7 +1044,7 @@ if $NEEDS_VENV && ! $STEP_1 && [ ! -f "$VENV_PATH/bin/activate" ] && [ "${COMFY_
 fi
 
 NEEDS_COMFYUI=false
-for step_var in STEP_6 STEP_7 STEP_8 STEP_11; do
+for step_var in STEP_7 STEP_8 STEP_9 STEP_12; do
     ${!step_var} && NEEDS_COMFYUI=true
 done
 COMFYUI_DIR="$COMFYUI_PARENT_DIR/$COMFYUI_DIR_NAME"
@@ -1053,13 +1061,14 @@ $STEP_2 && echo "  ✓ PyTorch and base dependencies"
 $STEP_3 && echo "  ✓ Nunchaku"
 $STEP_4 && echo "  ✓ Face recognition libraries"
 $STEP_5 && echo "  ✓ ComfyUI core"
-$STEP_6 && echo "  ✓ Clone custom nodes"
-$STEP_7 && echo "  ✓ Custom node dependencies"
-$STEP_8 && echo "  ✓ Performance libraries"
-$STEP_9 && echo "  ✓ Upgrade/pin packages"
-$STEP_10 && echo "  ✓ Enforce final versions"
-$STEP_11 && echo "  ✓ Configure shell aliases"
-$STEP_12 && echo "  ✓ Compatibility audit and curated repair"
+$STEP_6 && echo "  ✓ Local ComfyUI MCP server"
+$STEP_7 && echo "  ✓ Clone custom nodes"
+$STEP_8 && echo "  ✓ Custom node dependencies"
+$STEP_9 && echo "  ✓ Performance libraries"
+$STEP_10 && echo "  ✓ Upgrade/pin packages"
+$STEP_11 && echo "  ✓ Enforce final versions"
+$STEP_12 && echo "  ✓ Configure shell aliases"
+$STEP_13 && echo "  ✓ Compatibility audit and curated repair"
 echo ""
 read -r -p "Continue with these steps? (y/N) " REPLY
 if [[ ! $REPLY =~ ^[Yy]$ ]]; then
@@ -1090,14 +1099,14 @@ if [ -d "$VENV_PATH" ] && [ -f "$VENV_PATH/bin/activate" ]; then
 fi
 
 # ============================================================================
-# [1/12] Python Environment Setup
+# [1/13] Python Environment Setup
 # ============================================================================
 if $STEP_1; then
     CURRENT_STEP="step 1"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [1/12] Setting up Python Environment"
+echo "  [1/13] Setting up Python Environment"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1250,7 +1259,7 @@ fi
 
 # Check if venv exists, create if not
 if [ ! -d "$VENV_PATH" ]; then
-    echo "[1/12] Creating virtual environment at $VENV_PATH..."
+    echo "[1/13] Creating virtual environment at $VENV_PATH..."
     python -m venv "$VENV_PATH"
     echo "✓ Virtual environment created"
 else
@@ -1274,7 +1283,7 @@ fi  # End STEP_1
 # constraints. A missing preserved package gets an impossible local constraint,
 # so dependency resolution fails instead of silently installing it.
 METADATA_REQUIRED=false
-for step_var in STEP_2 STEP_3 STEP_4 STEP_5 STEP_7 STEP_8 STEP_9 STEP_10 STEP_12; do
+for step_var in STEP_2 STEP_3 STEP_4 STEP_5 STEP_6 STEP_8 STEP_9 STEP_10 STEP_11 STEP_13; do
     ${!step_var} && METADATA_REQUIRED=true
 done
 
@@ -1323,14 +1332,14 @@ fi
     printf '%s\n' "torch==$PYTORCH_FULL_VERSION" "torchvision==$TORCHVISION_FULL_VERSION" "torchaudio==$TORCHAUDIO_FULL_VERSION"
 } > "$CONSTRAINTS_FILE"
 
-# [2/12] Install PyTorch
+# [2/13] Install PyTorch
 # ============================================================================
 if $STEP_2; then
     CURRENT_STEP="step 2"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [2/12] Installing PyTorch and Base Dependencies"
+echo "  [2/13] Installing PyTorch and Base Dependencies"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1343,14 +1352,14 @@ install_packages "torch==$PYTORCH_FULL_VERSION" "torchvision==$TORCHVISION_FULL_
 fi  # End STEP_2
 
 # ============================================================================
-# [3/12] Install Nunchaku
+# [3/13] Install Nunchaku
 # ============================================================================
 if $STEP_3; then
     CURRENT_STEP="step 3"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [3/12] Installing Nunchaku Acceleration Library"
+echo "  [3/13] Installing Nunchaku Acceleration Library"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1395,14 +1404,14 @@ fi
 fi  # End STEP_3
 
 # ============================================================================
-# [4/12] Install Face Recognition and Runtime Libraries
+# [4/13] Install Face Recognition and Runtime Libraries
 # ============================================================================
 if $STEP_4; then
     CURRENT_STEP="step 4"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [4/12] Installing Face Recognition and Runtime Libraries"
+echo "  [4/13] Installing Face Recognition and Runtime Libraries"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1430,14 +1439,14 @@ install_packages facenet_pytorch
 fi  # End STEP_4
 
 # ============================================================================
-# [5/12] Install ComfyUI
+# [5/13] Install ComfyUI
 # ============================================================================
 if $STEP_5; then
     CURRENT_STEP="step 5"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [5/12] Installing ComfyUI Core"
+echo "  [5/13] Installing ComfyUI Core"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1664,14 +1673,28 @@ $STEP_5 && $MANAGE_SYMLINK_USER && configure_shared_directory "User Data" "$COMF
 $STEP_5 && $MANAGE_SYMLINK_CUSTOM_NODES && configure_shared_directory "Custom Nodes" "$COMFYUI_DIR/custom_nodes" "$USER_CUSTOM_NODES_PATH" "$SYMLINK_CUSTOM_NODES" "$COMFYUI_WAS_CLONED"
 
 # ============================================================================
-# [6/12] Clone Custom Nodes
+# [6/13] Local ComfyUI MCP server
 # ============================================================================
 if $STEP_6; then
     CURRENT_STEP="step 6"
+    echo "[6/13] Installing local ComfyUI MCP server"
+    if ! "$VENV_PATH/bin/python" "$SUPPORT" install-comfy-mcp "$COMFYUI_DIR" \
+            "$SCRIPT_DIR/mcp-config" "$RUN_LOG" "${MCP_POLICY_ARGS[@]}"; then
+        $STEP_13 || exit 1
+        MCP_SETUP_FAILED=true
+        warn "MCP setup failed. The selected steps will continue through the audit and the run will exit with an error."
+    fi
+fi
+
+# ============================================================================
+# [7/13] Clone Custom Nodes
+# ============================================================================
+if $STEP_7; then
+    CURRENT_STEP="step 7"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [6/12] Cloning Custom Nodes"
+echo "  [7/13] Cloning Custom Nodes"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1720,17 +1743,17 @@ clone_if_missing() {
 
 for url in "${NODE_URLS[@]}"; do clone_if_missing "$url"; done
 
-fi  # End STEP_6
+fi  # End STEP_7
 
 # ============================================================================
-# [7/12] Install Custom Node Dependencies
+# [8/13] Install Custom Node Dependencies
 # ============================================================================
-if $STEP_7; then
-    CURRENT_STEP="step 7"
+if $STEP_8; then
+    CURRENT_STEP="step 8"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [7/12] Installing Custom Node Dependencies"
+echo "  [8/13] Installing Custom Node Dependencies"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1770,17 +1793,17 @@ for node_dir in "$CUSTOM_NODES_DIR"/*; do
 done
 
 
-fi  # End STEP_7
+fi  # End STEP_8
 
 # ============================================================================
-# [8/12] Install Performance Libraries
+# [9/13] Install Performance Libraries
 # ============================================================================
-if $STEP_8; then
-    CURRENT_STEP="step 8"
+if $STEP_9; then
+    CURRENT_STEP="step 9"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [8/12] Installing Performance Libraries"
+echo "  [9/13] Installing Performance Libraries"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -1830,16 +1853,16 @@ else
 fi
 
 
-fi  # End STEP_8
+fi  # End STEP_9
 
 # ============================================================================
-# [9/12] Upgrade & Pin Package Versions
+# [10/13] Upgrade & Pin Package Versions
 # ============================================================================
-if $STEP_9; then
-    CURRENT_STEP="step 9"
+if $STEP_10; then
+    CURRENT_STEP="step 10"
     echo ""
     echo "═══════════════════════════════════════════════════════════════════"
-    echo "  [9/12] Upgrading & Pinning Package Versions"
+    echo "  [10/13] Upgrading & Pinning Package Versions"
     echo "═══════════════════════════════════════════════════════════════════"
     echo ""
 
@@ -1855,13 +1878,13 @@ if $STEP_9; then
 fi
 
 # ============================================================================
-# [10/12] Enforce Configured Package Versions
+# [11/13] Enforce Configured Package Versions
 # ============================================================================
-if $STEP_10; then
-    CURRENT_STEP="step 10"
+if $STEP_11; then
+    CURRENT_STEP="step 11"
     echo ""
     echo "═══════════════════════════════════════════════════════════════════"
-    echo "  [10/12] Enforcing Configured Package Versions"
+    echo "  [11/13] Enforcing Configured Package Versions"
     echo "═══════════════════════════════════════════════════════════════════"
     echo ""
 
@@ -1874,14 +1897,14 @@ if $STEP_10; then
 fi
 
 # ============================================================================
-# [11/12] Configure Shell Aliases
+# [12/13] Configure Shell Aliases
 # ============================================================================
-if $STEP_11; then
-    CURRENT_STEP="step 11"
+if $STEP_12; then
+    CURRENT_STEP="step 12"
 
 echo ""
 echo "═══════════════════════════════════════════════════════════════════"
-echo "  [11/12] Configuring Shell Aliases"
+echo "  [12/13] Configuring Shell Aliases"
 echo "═══════════════════════════════════════════════════════════════════"
 echo ""
 
@@ -2154,16 +2177,16 @@ if $CREATE_LAUNCHER_FILES; then
     echo "✓ Launcher script created at: $LAUNCHER_SCRIPT"
 fi
 
-fi  # End STEP_11
+fi  # End STEP_12
 
 # ============================================================================
-# [12/12] Compatibility Audit and Curated Repair
+# [13/13] Compatibility Audit and Curated Repair
 # ============================================================================
-if $STEP_12; then
-    CURRENT_STEP="step 12"
+if $STEP_13; then
+    CURRENT_STEP="step 13"
     echo ""
     echo "═══════════════════════════════════════════════════════════════════"
-    echo "  [12/12] Compatibility Audit and Curated Repair"
+    echo "  [13/13] Compatibility Audit and Curated Repair"
     echo "═══════════════════════════════════════════════════════════════════"
     echo ""
 
@@ -2298,10 +2321,21 @@ if $STEP_12; then
     rm -f "$PIP_CHECK_BEFORE" "$PIP_CHECK_AFTER"
 
     if ! "$VENV_PATH/bin/python" "$SUPPORT" verify "${MANAGED_PINS[@]}"; then
-        warn "Installed packages differ from config. Step 10 enforces the listed packages."
+        warn "Installed packages differ from config. Step 11 enforces the listed packages."
+    fi
+    mcp_audit_args=()
+    $STEP_6 && mcp_audit_args+=(--required)
+    if ! "$VENV_PATH/bin/python" "$SUPPORT" check-comfy-mcp "${mcp_audit_args[@]}"; then
+        warn "Local ComfyUI MCP checks failed. See the version and import results above."
+        if $STEP_6 && ! $MCP_SETUP_FAILED; then exit 1; fi
     fi
     if $CORE_IMPORT_FAILURE; then
         echo "❌ Compatibility audit failed because a ComfyUI core runtime import is broken." >&2
+        exit 1
+    fi
+    if $MCP_SETUP_FAILED; then
+        CURRENT_STEP="step 6"
+        echo "Compatibility audit completed. The requested MCP setup failed in step 6." >&2
         exit 1
     fi
     echo "✓ Compatibility audit completed; optional unresolved conflicts are listed above"
@@ -2325,7 +2359,7 @@ echo "  Transformers: $SUMMARY_TRANSFORMERS_VERSION"
 echo ""
 echo "Environment: $VENV_PATH"
 COMFY_CONTEXT_SELECTED=false
-for step_var in STEP_5 STEP_6 STEP_7 STEP_8 STEP_11; do
+for step_var in STEP_5 STEP_7 STEP_8 STEP_9 STEP_12; do
     ${!step_var} && COMFY_CONTEXT_SELECTED=true
 done
 if $COMFY_CONTEXT_SELECTED; then
