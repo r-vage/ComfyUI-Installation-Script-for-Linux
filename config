@@ -27,8 +27,8 @@ PYTHON_VERSION=3.12.10
 PYTORCH_VERSION=2.10.0
 MANAGE_PYTHON=true
 MANAGE_PYTORCH=true
-DEFAULT_COMFYUI_VERSION=0.46.0
-DEFAULT_FRONTEND_VERSION=1.59.6
+DEFAULT_COMFYUI_VERSION=0.47.0
+DEFAULT_FRONTEND_VERSION=1.59.15
 DEFAULT_ALIAS=comfy1
 COMFYUI_LAUNCH_ARGS=--disable-pinned-memory
 INSTALL_NUNCHAKU=true
@@ -54,7 +54,7 @@ SYMLINK_CUSTOM_NODES=true
 # One named requirement per line. Steps 10 and 11 install and verify these.
 # Use name=- to preserve a package, including its absence.
 numpy==2.3.0
-transformers==5.3.0
+transformers==5.13.1
 mistral-common>=1.8.6
 ultralytics
 gguf
