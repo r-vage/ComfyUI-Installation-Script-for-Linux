@@ -2208,7 +2208,6 @@ if $STEP_13; then
     grep -Eqi "(inference|inference-gpu).*requires.*packaging" "$PIP_CHECK_BEFORE" && CURATED_REPAIRS+=("packaging==24.2")
     grep -Eqi "(inference|inference-gpu).*requires.*rich" "$PIP_CHECK_BEFORE" && CURATED_REPAIRS+=("rich==13.9.4")
     grep -Eqi "(inference|inference-cli|inference-gpu).*requires.*nvidia-ml-py" "$PIP_CHECK_BEFORE" && CURATED_REPAIRS+=("nvidia-ml-py==12.575.51")
-    grep -Eqi "aiortc.*requires.*av" "$PIP_CHECK_BEFORE" && CURATED_REPAIRS+=("av==17.0.0")
 
     # Restore the modern managed side if an older installer run downgraded it.
     # The legacy inference packages have mutually exclusive requirements here,
@@ -2225,6 +2224,10 @@ if $STEP_13; then
         [[ -v 'package_names[$name]' ]] || unconfigured_repairs+=("$pin")
     done
     CURATED_REPAIRS=("${unconfigured_repairs[@]}")
+    "$VENV_PATH/bin/python" "$SUPPORT" media-repairs "$PIP_CHECK_BEFORE" "$CONSTRAINTS_FILE" \
+        "$RUN_TMP/media-repairs.txt" "${PACKAGE_EXCLUDES[@]}"
+    mapfile -t media_repairs < "$RUN_TMP/media-repairs.txt"
+    CURATED_REPAIRS+=("${media_repairs[@]}")
     if [ ${#CURATED_REPAIRS[@]} -gt 0 ]; then
         REPAIR_CONSTRAINTS="$RUN_TMP/repair-constraints.txt"
         AUDIT_TORCH_VERSION=$(installed_distribution_version torch || echo "0+missing")

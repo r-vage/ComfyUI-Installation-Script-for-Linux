@@ -2107,7 +2107,6 @@ if ($Steps[13]) {
     if ($pipBeforeText -match "(?i)(inference|inference-gpu).*requires.*packaging") { $curatedRepairs += "packaging==24.2" }
     if ($pipBeforeText -match "(?i)(inference|inference-gpu).*requires.*rich") { $curatedRepairs += "rich==13.9.4" }
     if ($pipBeforeText -match "(?i)(inference|inference-cli|inference-gpu).*requires.*nvidia-ml-py") { $curatedRepairs += "nvidia-ml-py==12.575.51" }
-    if ($pipBeforeText -match "(?i)aiortc.*requires.*av") { $curatedRepairs += "av==17.0.0" }
 
     # Restore the modern managed side if an older installer run downgraded it.
     # The legacy inference packages have mutually exclusive requirements here,
@@ -2118,6 +2117,12 @@ if ($Steps[13]) {
     if ($pipBeforeText -match "(?i)inference-cli.*requires.*pillow") { $curatedRepairs += "pillow==12.3.0" }
 
     $curatedRepairs = @($curatedRepairs | Where-Object { -not $packageNames.ContainsKey(($_ -split '==')[0]) })
+    $auditFile = Join-Path $RunTemp "pip-before.txt"
+    $mediaRepairFile = Join-Path $RunTemp "media-repairs.txt"
+    [IO.File]::WriteAllText($auditFile, $pipBeforeText)
+    Invoke-LoggedInstallerSupport media-repairs $auditFile $ConstraintFile $mediaRepairFile @packageExcludes
+    if ($LASTEXITCODE -ne 0) { throw "Could not check the configured media packages" }
+    $curatedRepairs += @([IO.File]::ReadAllLines($mediaRepairFile))
     if ($curatedRepairs.Count -gt 0) {
         $repairConstraints = Join-Path $RunTemp "repair-constraints.txt"
         $auditTorchVersion = Get-InstalledDistributionVersion "torch"

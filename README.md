@@ -2,7 +2,7 @@
 
 The **Linux** and **Windows** installers set up a Python environment, ComfyUI, and custom nodes. Both use the same editable settings and node list, record each run, and offer a dependency and import audit in step 13.
 
-**Version 0.15.0** adds the optional local ComfyUI MCP server in step 6. The installer verifies the checkout and starts a test connection before writing the client files selected in `mcp-config`. Step 12 configures launchers. Step 13 checks dependencies and imports in the shared environment.
+**Version 0.15.1** installs PyAV 18.1.1, aiortc 1.16.0 and aioice 0.15.1 on Python 3.11 and newer. Both installers use the media versions you select in `config` for installations and step 13 repairs.
 
 ## 🌟 Features
 
@@ -147,10 +147,13 @@ For a CPU installation set `PYTORCH_WHEEL_VARIANT=cpu`.
 
 ### Package versions
 
-Edit `[packages]` in `config` to change a library version for either installer. Enter one named requirement per line. Exact versions, ranges and environment markers are supported. Use `package-name=-` to preserve a package, including its absence. For example, these entries pin NumPy and Transformers and allow Pillow 11.x.
+Edit `[packages]` in `config` to change a library version for either installer. Enter one named requirement per line. Exact versions, ranges and environment markers are supported. Use `package-name=-` to preserve a package, including its absence. PyAV uses the package name `av`. On Python 3.11 and newer, PyAV 18.1.1 supports DaSiWa hardware encoding and faster-whisper 1.2.1 audio decoding. The WebRTC defaults are aiortc 1.16.0 and aioice 0.15.1. Python 3.10 uses PyAV 17.1.0, aiortc 1.15.0 and aioice 0.10.2. Edit the entries for your Python version to override these defaults, or replace all entries for that package with a preservation entry such as `av=-`.
 
 ```text
 [packages]
+av==18.1.1 ; python_version >= '3.11'
+aiortc==1.16.0 ; python_version >= '3.11'
+aioice==0.15.1 ; python_version >= '3.11'
 numpy==2.3.0
 transformers==5.3.0
 pillow>=11,<12

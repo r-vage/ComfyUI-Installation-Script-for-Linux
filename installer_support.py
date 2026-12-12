@@ -50,6 +50,37 @@ def verify_packages(requirements):
     return success
 
 
+def write_media_repairs(audit_file, constraints_file, output_file, *preserved):
+    """Select the configured media stack for step 13, including source checkouts of ComfyUI."""
+    media_names = {"av", "aiortc", "aioice"}
+    selected = {}
+    for line in Path(constraints_file).read_text(encoding="utf-8-sig").splitlines():
+        name = re.split(r"[\s<>=!~;]", line, maxsplit=1)[0].lower()
+        if name in media_names:
+            selected.setdefault(name, []).append(line)
+
+    requirements = [spec for specs in selected.values() for spec in specs]
+    audit = Path(audit_file).read_text(encoding="utf-8-sig", errors="replace")
+    conflict = re.search(r"\baiortc\b.*?requires.*?\b(?:av|aioice)\b", audit, re.IGNORECASE)
+    if not conflict and verify_packages(requirements):
+        requirements = []
+    elif not selected and media_names.isdisjoint(preserved):
+        # Older configs have no media entries. Install both sides of the reported conflict.
+        if sys.version_info >= (3, 11):
+            requirements = ["av==18.1.1", "aiortc==1.16.0", "aioice==0.15.1"]
+        else:
+            requirements = ["av==17.1.0", "aiortc==1.15.0", "aioice==0.10.2"]
+    elif selected and "aiortc" not in selected and "aiortc" not in preserved:
+        # Include an installed aiortc so uv can reconcile its PyAV and aioice dependencies.
+        try:
+            distribution("aiortc")
+        except PackageNotFoundError:
+            pass
+        else:
+            requirements.append("aiortc")
+    Path(output_file).write_text("".join(f"{spec}\n" for spec in requirements), encoding="utf-8")
+
+
 # These distributions share a namespace, expose a lazy API, or have an empty
 # package initializer. Probe an import used by their callers.
 MCP_IMPORTS = {
@@ -481,6 +512,9 @@ def launcher_arguments(platform, arguments="", *literal_words):
 def main(command, *args):
     if command == "verify":
         return 0 if verify_packages(args) else 1
+    if command == "media-repairs":
+        write_media_repairs(*args)
+        return 0
     if command == "check-conflict-imports":
         return 0 if check_conflict_imports(*args) else 1
     if command == "install-comfy-mcp":

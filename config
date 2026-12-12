@@ -53,6 +53,13 @@ SYMLINK_CUSTOM_NODES=true
 [packages]
 # One named requirement per line. Steps 10 and 11 install and verify these.
 # Use name=- to preserve a package, including its absence.
+# PyAV 18 enables DaSiWa hardware encoding. The newer media stack requires Python 3.11.
+av==18.1.1 ; python_version >= '3.11'
+aiortc==1.16.0 ; python_version >= '3.11'
+aioice==0.15.1 ; python_version >= '3.11'
+av==17.1.0 ; python_version < '3.11'
+aiortc==1.15.0 ; python_version < '3.11'
+aioice==0.10.2 ; python_version < '3.11'
 numpy==2.3.0
 transformers==5.13.1
 mistral-common>=1.8.6
